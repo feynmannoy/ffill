@@ -1,0 +1,14 @@
+{
+  "quiet": [
+    "web_search",
+    "websearch",
+    "websearch_search",
+    "fetch_content",
+    "get_search_content",
+    "source_check"
+  ],
+  "skip": [
+    "codemode",
+    "subagent"
+  ]
+}
