@@ -250,24 +250,40 @@ test("bridge waits for native resources, keeps warnings, and restores the native
 	assert.match(root.render(96).join("\n"), /native startup shortcuts[\s\S]*owner\/package:guard/);
 });
 
-test("the expand hint is pinned to the bottom only on the empty fullscreen welcome page", (t) => {
+test("the expand hint stays pinned through a toggle on the fullscreen welcome page, not in chat", (t) => {
 	const originalKeybindings = getKeybindings();
 	setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand resources" } }));
 	t.after(() => setKeybindings(originalKeybindings));
-	const { root, panel, section, warning, chat } = fixture();
+	const { root, panel, header, section, warning, chat } = fixture();
 	const tui = Object.assign(root, { mode: "fullscreen" as "fullscreen" | "regular", terminal: { rows: 36 } });
 	panel.addChild(section);
 	panel.addChild(warning);
 	attachStartupResources(tui, theme);
 	const hintIndex = () => root.render(120).findIndex((line) => line.includes("full resources and shortcuts"));
-	assert.equal(hintIndex(), 28);
+	assert.equal(hintIndex(), 27);
 	assert.match(plain(root.render(120)[hintIndex()]), /^ctrl\+o ·/);
 	assert.ok(root.render(120).findIndex((line) => line.includes("keep this warning")) < hintIndex());
 	tui.terminal.rows = 42;
-	assert.equal(hintIndex(), 34);
+	assert.equal(hintIndex(), 33);
 	for (const rows of [0, 1, 2, 3, 0, 0]) root.addChild(new Spacer(rows));
-	assert.equal(hintIndex(), 32);
+	const beforeToggle = hintIndex();
+	assert.equal(beforeToggle, 31);
+	class ThemedText {
+		text = "Tool output: expanded";
+		render() { return [` ${this.text}`]; }
+		invalidate() {}
+	}
+	const notice = new ThemedText();
+	header.state.expanded = true;
 	chat.addChild(new Spacer(1));
+	chat.addChild(notice);
+	assert.equal(hintIndex(), -1);
+	header.state.expanded = false;
+	notice.text = "Tool output: collapsed";
+	assert.equal(hintIndex(), beforeToggle);
+	assert.equal(plain(root.render(120)[beforeToggle + 1]), "");
+	assert.match(plain(root.render(120)[beforeToggle + 2]), /Tool output: collapsed/);
+	chat.addChild({ render: () => ["A chat message"], invalidate() {} });
 	assert.ok(hintIndex() < 28);
 	chat.clear();
 	tui.mode = "regular";

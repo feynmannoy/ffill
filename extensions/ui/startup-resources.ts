@@ -359,6 +359,16 @@ function spacer(node: Node | undefined): boolean {
 	return node?.constructor.name === "Spacer";
 }
 
+function isWelcomeChat(chat: Node, width: number): boolean {
+	const children = chat.children ?? [];
+	if (!children.length) return true;
+	// Pi emits one Spacer + ThemedText status pair after Ctrl+O. It is not
+	// a conversation. Reserve space below the pinned hint for the pair.
+	if (children.length !== 2 || !spacer(children[0]) || children[1].constructor.name !== "ThemedText") return false;
+	const lines = children[1].render(width);
+	return lines.length === 1 && stripVTControlCharacters(lines[0]).trim() === "Tool output: collapsed";
+}
+
 function findStartup(root: Pick<Node, "children">): { header: Node; panel: Node; owner: Node; chat: Node } | undefined {
 	const pending = [...(root.children ?? [])];
 	const seen = new Set<Node>();
@@ -403,15 +413,16 @@ export function attachStartupResources(tui: Pick<Node, "children"> & { mode?: "f
 		const height = tui.terminal?.rows;
 		// Pin only the empty fullscreen welcome page. Once chat starts, keep
 		// the hint with the resources instead of leaving a viewport-sized gap.
-		const pinHint = !!hint && tui.mode === "fullscreen" && chat.children?.length === 0;
-		let reservedRows = pinHint ? 7 : 6;
+		const pinHint = !!hint && tui.mode === "fullscreen" && isWelcomeChat(chat, width);
+		const pinnedSlack = 4;
+		let reservedRows = pinHint ? 4 + pinnedSlack : 6;
 		const mounted = tui.children;
 		if (pinHint && mounted?.length === 7 && mounted[0].children?.[1] === panel) {
 			// Pi 1.8 mounts the six input-dock components after the document.
-			// Include widgets and multiline input, plus one row of extra slack
-			// so the pinned hint does not make the welcome screen scrollable.
+			// Include widgets and multiline input. Reserve the same space for
+			// Pi's two-row toggle notice before and after it appears.
 			const dockRows = mounted.slice(1).reduce((sum, child) => sum + child.render(width).length, 0);
-			reservedRows = Math.max(reservedRows, dockRows + 3);
+			reservedRows = Math.max(reservedRows, dockRows + pinnedSlack);
 		}
 		const budget = key && height && height > 0 ? Math.max(1, height - reservedRows - retained.length) : Infinity;
 		const rows = renderStartupResources(width, compact.data, theme, hint, budget);
