@@ -4,9 +4,9 @@ Pi 的本地 TUI 扩展：启动资源面板、Powerline footer、`>` 输入提�
 
 ## 启动资源面板
 
-参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。窄屏把四类资源放在像素 π 下方；中屏把 Extensions 放在右栏；宽屏再让 π 独占左栏。主栏按可用宽度等分，两侧留两格、栏间留四格。条目使用无序列表；长列表在栏内有空间时按从上到下的顺序分成小列，组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名。
+参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。窄屏把四类资源放在 Apex 像素标志下方；中屏把 Extensions 放在右栏；宽屏再让标志独占左栏。主栏按可用宽度等分，两侧留两格、栏间留四格。条目使用无序列表；长列表在栏内有空间时按从上到下的顺序分成小列，组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名。
 
-沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生详细路径和按键帮助。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
+资源清单放不下时，Skills 和 Extensions 会按终端高度缩短，在底部显示剩余项数；Context、Prompts 和启动诊断不折叠。沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生完整清单、路径和按键帮助。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
 
 ## Powerline footer
 
