@@ -1,215 +1,328 @@
 import { stripVTControlCharacters } from "node:util";
 import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, foregroundAnsi, getKeybindings, rgbColor, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const sections = ["Context", "Skills", "Prompts", "Extensions"] as const;
 type Section = typeof sections[number];
 export type StartupResources = Partial<Record<Section, string[]>>;
-type StartupTheme = Pick<Theme, "fg"> & Partial<Pick<Theme, "getColorMode">>;
+type StartupTheme = Pick<Theme, "fg">;
 
-// Apex artwork sampled from the supplied JPG, with the dividers and arrow
-// cleaned up at 12×16 pixels. Dots use the terminal's own background.
-const apexPixels = [
-	"R...R...R...",
-	"RR..RR..RR..",
-	"RRR.RRR.RRR.",
-	"RRR.RKR.RRRR",
-	"RRR.RKK.RRRR",
-	"RRR.KKKKRRRR",
-	"RRRKKKKKRRRR",
-	"RRRKKRRKKRRR",
-	"RRKKKRRKKKRR",
-	"RRKKRRRRKKRR",
-	"RKKKRRRRKKKR",
-	"RKKRRRRRRKKR",
-	"KKKKKRRKKKKK",
-	"RKK.RRR.RKKR",
-	".RR.RRR.RRR.",
-	"..R.RRR.RR..",
+// Braille portrait from Neovim's 5-alpha.lua. Trim only the extra cell
+// on the right of row 3 so the edge lines up, without resampling the art.
+const portrait = [
+	"⣇⣿⠘⣿⣿⣿⡿⡿⣟⣟⢟⢟⢝⠵⡝⣿⡿⢂⣼⣿⣷⣌⠩⡫⡻⣝⠹⢿⣿⣷",
+	"⡆⣿⣆⠱⣝⡵⣝⢅⠙⣿⢕⢕⢕⢕⢝⣥⢒⠅⣿⣿⣿⡿⣳⣌⠪⡪⣡⢑⢝⣇",
+	"⡆⣿⣿⣦⠹⣳⣳⣕⢅⠈⢗⢕⢕⢕⢕⢕⢈⢆⠟⠋⠉⠁⠉⠉⠁⠈⠼⢐⢕⢕",
+	"⡗⢰⣶⣶⣦⣝⢝⢕⢕⠅⡆⢕⢕⢕⢕⢕⣴⠏⣠⡶⠛⡉⡉⡛⢶⣦⡀⠐⣕⢕",
+	"⡝⡄⢻⢟⣿⣿⣷⣕⣕⣅⣿⣔⣕⣵⣵⣿⣿⢠⣿⢠⣮⡈⣌⠨⠅⠹⣷⡀⢱⢕",
+	"⡝⡵⠟⠈⢀⣀⣀⡀⠉⢿⣿⣿⣿⣿⣿⣿⣿⣼⣿⢈⡋⠴⢿⡟⣡⡇⣿⡇⡀⢕",
+	"⡝⠁⣠⣾⠟⡉⡉⡉⠻⣦⣻⣿⣿⣿⣿⣿⣿⣿⣿⣧⠸⣿⣦⣥⣿⡇⡿⣰⢗⢄",
+	"⠁⢰⣿⡏⣴⣌⠈⣌⠡⠈⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣬⣉⣉⣁⣄⢖⢕⢕⢕",
+	"⡀⢻⣿⡇⢙⠁⠴⢿⡟⣡⡆⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣵⣵⣿",
+	"⡻⣄⣻⣿⣌⠘⢿⣷⣥⣿⠇⣿⣿⣿⣿⣿⣿⠛⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿",
+	"⣷⢄⠻⣿⣟⠿⠦⠍⠉⣡⣾⣿⣿⣿⣿⣿⣿⢸⣿⣦⠙⣿⣿⣿⣿⣿⣿⣿⣿⠟",
+	"⡕⡑⣑⣈⣻⢗⢟⢞⢝⣻⣿⣿⣿⣿⣿⣿⣿⠸⣿⠿⠃⣿⣿⣿⣿⣿⣿⡿⠁⣠",
+	"⡝⡵⡈⢟⢕⢕⢕⢕⣵⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿⠿⠋⣀⣈⠙",
+	"⡝⡵⡕⡀⠑⠳⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠛⢉⡠⡲⡫⡪⡪⡣",
 ];
-const markWidth = apexPixels[0].length;
-const apexColors = { R: rgbColor(207, 54, 28), K: rgbColor(12, 12, 15) };
-
-function apexMark(theme: StartupTheme): string[] {
-	const mode = theme.getColorMode?.() ?? "truecolor";
-	const reset = "\x1b[39;49m";
-	return apexPixels.filter((_, row) => row % 2 === 0).map((upper, row) => {
-		const lower = apexPixels[row * 2 + 1];
-		return Array.from(upper, (pixel, x) => {
-			const top = apexColors[pixel as keyof typeof apexColors];
-			const bottom = apexColors[lower[x] as keyof typeof apexColors];
-			if (!top && !bottom) return " ";
-			if (!top) return foregroundAnsi(bottom, mode) + "▄" + reset;
-			if (!bottom || top === bottom) return foregroundAnsi(top, mode) + (bottom ? "█" : "▀") + reset;
-			return foregroundAnsi(top, mode) + backgroundAnsi(bottom, mode) + "▀" + reset;
-		}).join("");
-	});
-}
+const portraitWidth = Math.max(...portrait.map(visibleWidth));
 const gap = 4;
+const resourceGap = 2;
+const manySkillsThreshold = 12;
 
 function center(text: string, width: number): string {
 	const line = truncateToWidth(text, width);
 	return " ".repeat(Math.max(0, Math.floor((width - visibleWidth(line)) / 2))) + line;
 }
 
-// Inspired by pi-welcome-screen: keep each entry a bullet, then flow long
-// lists down the first mini-column before starting the second or third.
-function bulletList(items: readonly string[], width: number, theme: StartupTheme, grid = false): string[] {
+// Fill a column down to its row allowance before starting the next one.
+// A zero allowance asks for the densest layout that keeps all names intact.
+function bulletList(items: readonly string[], width: number, theme: StartupTheme, rowLimit: number, grid = true): string[] {
 	const inset = width >= 12 ? "  " : "";
 	const listWidth = width - inset.length;
 	const bullet = listWidth >= 4 ? "• " : "";
-	const maxColumns = grid && items.length > 6 ? Math.min(3, Math.floor((listWidth + 2) / 24)) : 1;
-	for (let count = maxColumns; count > 1; count--) {
-		const cell = Math.floor((listWidth - (count - 1) * 2) / count);
-		if (items.some((item) => visibleWidth(bullet + item) > cell)) continue;
-		const height = Math.ceil(items.length / count);
-		return Array.from({ length: height }, (_, row) => {
-			const cells = Array.from({ length: count }, (_, col) => {
-				const item = items[col * height + row];
-				const label = item === undefined ? "" : bullet + item;
-				return label + " ".repeat(cell - visibleWidth(label));
-			});
-			return inset + theme.fg("muted", cells.join("  ").trimEnd());
-		});
-	}
-	return items.flatMap((item) => wrapTextWithAnsi(item, listWidth - bullet.length)
+	const single = items.flatMap((item) => wrapTextWithAnsi(item, listWidth - bullet.length)
 		.map((line, i) => inset + theme.fg("muted", (i ? " ".repeat(bullet.length) : bullet) + line)));
+	if (!grid || single.length <= rowLimit || items.length < 2) return single;
+	const labels = items.map((item) => ({ text: bullet + item, width: visibleWidth(bullet + item) }));
+	let widest = 0;
+	let narrowest = Infinity;
+	for (const { width } of labels) {
+		widest = Math.max(widest, width);
+		narrowest = Math.min(narrowest, width);
+	}
+	// Every multi-column layout must leave room for at least one other label.
+	if (widest + narrowest + 2 > listWidth) return single;
+	const pack = (height: number) => {
+		const count = Math.ceil(labels.length / height);
+		const widths = Array<number>(count).fill(0);
+		for (const [i, label] of labels.entries()) {
+			const col = Math.floor(i / height);
+			widths[col] = Math.max(widths[col], label.width);
+		}
+		const spacing = Math.min(5, Math.floor((listWidth - widths.reduce((sum, w) => sum + w, 0)) / (count - 1)));
+		if (spacing < 2) return;
+		return Array.from({ length: height }, (_, row) => {
+			const cells = widths.map((w, col) => {
+				const label = labels[col * height + row];
+				return label ? label.text + " ".repeat(w - label.width) : "";
+			});
+			return inset + theme.fg("muted", cells.join(" ".repeat(spacing)).trimEnd());
+		});
+	};
+	const shortest = Math.ceil(labels.length / 3);
+	const tallest = Math.min(labels.length - 1, Math.floor(rowLimit));
+	for (let height = tallest; height >= shortest; height--) {
+		const rows = pack(height);
+		if (rows) return rows;
+	}
+	for (let height = Math.max(shortest, tallest + 1); height < labels.length; height++) {
+		const rows = pack(height);
+		if (rows) return rows;
+	}
+	return single;
 }
 
-function extensions(items: readonly string[], width: number, theme: StartupTheme): string[] {
+function isSourcePath(item: string): boolean {
+	return /^(?:[A-Za-z]:)?[\\/]|^(?:~|\.\.?)\//.test(item);
+}
+
+function packageLabel(item: string): { name: string; entry?: string } | undefined {
+	if (isSourcePath(item)) return;
+	// Pi's compact package labels use `package:entry`. Preserve bare names
+	// because those are not always distinguishable from local extensions.
+	const match = /^((?:@?[^\s:/]+\/)?[^\s:/]+):([^\s].*)$/.exec(item);
+	return match ? { name: match[1], entry: match[2] } : item.startsWith("@") ? { name: item } : undefined;
+}
+
+function extensions(items: readonly string[], width: number, theme: StartupTheme, rowLimit: number): string[] {
 	const packages = new Map<string, string[]>();
 	const local: string[] = [];
 	const paths: string[] = [];
 	for (const item of items) {
-		// Pi's compact package labels use `package:entry`. Keep bare names intact;
-		// the compact list cannot always distinguish a local name from a package.
-		const entry = /^((?:@?[^\s:/]+\/)?[^\s:/]+):([^\s].*)$/.exec(item);
-		if (/^(?:[A-Za-z]:)?[\\/]|^(?:~|\.\.?)\//.test(item)) {
+		if (isSourcePath(item)) {
 			paths.push(item);
 			continue;
 		}
-		if (!entry) {
-			if (item.startsWith("@")) { if (!packages.has(item)) packages.set(item, []); }
-			else local.push(item);
+		const label = packageLabel(item);
+		if (!label) {
+			local.push(item);
 			continue;
 		}
-		const [, name, label] = entry;
-		const labels = packages.get(name) ?? [];
-		labels.push(label);
-		packages.set(name, labels);
+		const labels = packages.get(label.name) ?? [];
+		if (label.entry) labels.push(label.entry);
+		packages.set(label.name, labels);
 	}
 	const groups = [
-		{ title: "Local", items: local, grid: true },
-		{ title: "Packages", items: Array.from(packages, ([name, labels]) => labels.length ? `${name}: ${labels.join(" · ")}` : name), grid: false },
-		{ title: "Source paths", items: paths, grid: false },
-	];
-	return groups.filter(({ items }) => items.length).flatMap(({ title, items, grid }, i) => [
-		...(i && width >= 14 ? [""] : []),
-		...(width >= 14 ? [theme.fg("text", `  ${title}`)] : []),
-		...bulletList(items, width, theme, grid),
-	]);
+		{ title: "Local", items: local },
+		{ title: "Packages", items: Array.from(packages, ([name, labels]) => labels.length ? `${name}: ${labels.join(" · ")}` : name) },
+		{ title: "Source paths", items: paths },
+	].filter((group) => group.items.length);
+	const minimum = groups.map(({ items }) => bulletList(items, width, theme, 0));
+	const headings = width >= 14 ? Math.max(0, groups.length * 2 - 1) : 0;
+	let spare = Math.max(0, rowLimit - headings - minimum.reduce((sum, rows) => sum + rows.length, 0));
+	return groups.flatMap(({ title, items }, i) => {
+		const rows = spare ? bulletList(items, width, theme, minimum[i].length + spare) : minimum[i];
+		spare -= rows.length - minimum[i].length;
+		return [
+			...(i && width >= 14 ? [""] : []),
+			...(width >= 14 ? [theme.fg("text", `  ${title}`)] : []),
+			...rows,
+		];
+	});
 }
 
-function resourceBody(key: Section, items: readonly string[], width: number, theme: StartupTheme): string[] {
-	return key === "Extensions" ? extensions(items, width, theme) : bulletList(items, width, theme, key !== "Context");
+function resourceBody(key: Section, items: readonly string[], width: number, theme: StartupTheme, rowLimit = 0): string[] {
+	return key === "Extensions" ? extensions(items, width, theme, rowLimit) : bulletList(items, width, theme, rowLimit, key !== "Context");
 }
 
-function resourceColumn(keys: readonly Section[], width: number, theme: StartupTheme, body: (key: Section, width: number) => string[]): string[] {
+function resourceColumn(keys: readonly Section[], spaced: boolean, theme: StartupTheme, body: (key: Section) => string[]): string[] {
 	return keys.flatMap((key, i) => [
-		...(i && width >= 14 ? [""] : []), theme.fg("mdHeading", `[${key}]`), ...body(key, width),
+		...(i && spaced ? [""] : []), theme.fg("mdHeading", `[${key}]`), ...body(key),
 	]);
 }
 
-function fitResourceBody(key: "Skills" | "Extensions", items: string[], width: number, limit: number, theme: StartupTheme): string[] {
-	// The marker takes one line. Try complete entries only: never clip a wrapped
-	// name or leave an extension group heading with no entries beneath it.
-	for (let shown = Math.min(items.length - 1, (limit - 1) * 3); shown >= 0; shown--) {
-		const rows = resourceBody(key, items.slice(0, shown), width, theme);
+type ResourceBody = { rows: string[]; hidden: number };
+
+function extensionPrefix(items: readonly string[], capacity: number): number {
+	// A rendered list item may represent many entries from the same package.
+	// Count distinct display items to rule out prefixes that cannot fit even
+	// with three mini-columns and no headings, without rebuilding each one.
+	const packages = new Set<string>();
+	let count = 0;
+	for (const [i, item] of items.entries()) {
+		const label = packageLabel(item);
+		if (label && packages.has(label.name)) continue;
+		if (++count > capacity) return i;
+		if (label) packages.add(label.name);
+	}
+	return items.length;
+}
+
+function fitResourceBody(key: Section, items: string[], width: number, limit: number, theme: StartupTheme): ResourceBody {
+	const capacity = (limit - 1) * 3; // Reserve one row for the hidden-count marker.
+	const upperBound = key === "Extensions" ? extensionPrefix(items, capacity) : capacity;
+	for (let shown = Math.min(items.length - 1, upperBound); shown >= 0; shown--) {
+		const rows = resourceBody(key, items.slice(0, shown), width, theme, limit - 1);
 		if (rows.length < limit) {
 			const indent = width >= 12 ? "  " : "";
-			return [...rows, indent + theme.fg("dim", `… +${items.length - shown} more`)];
+			const hidden = items.length - shown;
+			return { rows: [...rows, indent + theme.fg("dim", `… +${hidden} more`)], hidden };
 		}
 	}
-	return [];
+	return { rows: [], hidden: items.length };
 }
 
-function columns(left: string[], right: string[], leftWidth: number): string[] {
+function columns(left: string[], right: string[], leftWidth: number, gutter = gap): string[] {
 	return Array.from({ length: Math.max(left.length, right.length) }, (_, i) => {
 		const first = left[i] ?? "";
-		return right[i] ? first + " ".repeat(Math.max(gap, leftWidth + gap - visibleWidth(first))) + right[i] : first;
+		return right[i] ? first + " ".repeat(Math.max(gutter, leftWidth + gutter - visibleWidth(first))) + right[i] : first;
 	});
+}
+
+function blockWidth(lines: readonly string[]): number {
+	return lines.reduce((widest, line) => Math.max(widest, visibleWidth(line)), 0);
 }
 
 export function renderStartupResources(width: number, data: StartupResources, theme: StartupTheme, hint?: string, maxRows = Infinity): string[] {
 	if (width < 1) return [];
-	const inset = width >= 16 ? 2 : 0;
+	// Drop the margins before replacing the original artwork with a wordmark.
+	const inset = width >= portraitWidth ? Math.min(2, Math.floor((width - portraitWidth) / 2)) : width >= 16 ? 2 : 0;
 	const contentWidth = width - inset * 2;
-	const dual = contentWidth >= 84 && !!data.Extensions?.length && sections.slice(0, 3).some((key) => data[key]?.length);
-	const triple = dual && contentWidth >= 128;
-	const logo = (area: number) => {
-		if (area < 16 && !triple) return [center(theme.fg("accent", "Pi"), area)];
-		// Center the silhouette as one block so the short rows remain aligned.
-		const offset = " ".repeat(Math.floor((area - markWidth) / 2));
-		return [...apexMark(theme).map((line) => offset + line), center(theme.fg("muted", `v${VERSION}`), area)];
-	};
 	const active = sections.filter((key) => data[key]?.length);
-	const bodies = new Map<Section, string[]>();
-	const compose = (skillLimit = Infinity, extensionLimit = skillLimit) => {
-		const column = (keys: readonly Section[], area: number) => resourceColumn(keys, area, theme, (key, w) => {
-			const items = data[key]!;
-			let rows = bodies.get(key);
-			if (!rows) {
-				rows = resourceBody(key, items, w, theme);
-				bodies.set(key, rows);
-			}
-			if (key === "Skills" && rows.length > skillLimit) return fitResourceBody(key, items, w, skillLimit, theme);
-			if (key === "Extensions" && rows.length > extensionLimit) return fitResourceBody(key, items, w, extensionLimit, theme);
-			return rows;
-		});
-		let lines: string[];
-		let hintOffset = 0;
-		if (dual) {
-			// Keep the same regular grid and bullet layout when lists are shortened.
-			const count = triple ? 3 : 2;
-			const cellWidth = Math.floor((contentWidth - gap * (count - 1)) / count);
-			const rightWidth = contentWidth - (cellWidth + gap) * (count - 1);
-			const resources = columns(column(active.filter((key) => key !== "Extensions"), cellWidth), column(["Extensions"], rightWidth), cellWidth);
-			if (triple) {
-				const brand = logo(cellWidth);
-				const offset = Math.max(0, Math.floor((resources.length - brand.length) / 2));
-				lines = columns([...Array<string>(offset).fill(""), ...brand], resources, cellWidth);
-				hintOffset = cellWidth + gap;
-			} else lines = [...logo(contentWidth), "", ...resources];
-		} else lines = [...logo(contentWidth), "", ...column(active, contentWidth)];
-		if (hint && hintOffset + visibleWidth(hint) <= contentWidth) {
-			lines.push("", " ".repeat(hintOffset) + theme.fg("dim", hint));
+	const manySkills = (data.Skills?.length ?? 0) > manySkillsThreshold;
+	const dedicatedSkills = manySkills && contentWidth >= 84 && active.length > 1;
+	const leftKeys = dedicatedSkills ? ["Skills"] as const : active.filter((key) => key === "Context" || key === "Skills");
+	const rightKeys = dedicatedSkills ? active.filter((key) => key !== "Skills") : (["Extensions", "Prompts"] as const).filter((key) => active.includes(key));
+	const dual = contentWidth >= 84 && leftKeys.length > 0 && rightKeys.length > 0;
+	const layouts: { art: string[]; side: number; dense?: boolean }[] = [];
+	if (contentWidth >= portraitWidth) {
+		// Keep the avatar beside both rails on ordinary desktop widths, even
+		// when a taller window would have room to put it above them.
+		const preferredSide = dual && contentWidth >= 105 ? portraitWidth + (contentWidth >= 128 ? 4 : 0) : 0;
+		if (preferredSide) layouts.push({ art: portrait, side: preferredSide });
+		layouts.push({ art: portrait, side: 0 });
+		// Leave at least 33 columns for readable resources in short windows.
+		if (preferredSide !== portraitWidth && contentWidth - portraitWidth - gap >= 33) {
+			layouts.push({ art: portrait, side: portraitWidth });
+			if (!dual) layouts.push({ art: portrait, side: portraitWidth, dense: true });
 		}
-		return [...lines, ""];
-	};
-	let lines = compose();
-	if (lines.length > maxRows) {
-		const skillRows = bodies.get("Skills")?.length ?? 0;
-		const extensionRows = bodies.get("Extensions")?.length ?? 0;
-		const largestLimit = Math.max(1, Math.floor(maxRows) - 1);
-		if (dual) {
-			// Each column can use the full vertical budget independently.
-			const choose = (rows: number, trial: (limit: number) => string[]) => {
-				if (trial(Infinity).length <= maxRows) return Infinity;
-				for (let limit = Math.min(rows - 1, largestLimit); limit > 1; limit--) {
-					if (trial(limit).length <= maxRows) return limit;
+		layouts.push({ art: portrait, side: 0, dense: true });
+	} else layouts.push({ art: [], side: 0 });
+
+	const render = ({ art, side, dense }: typeof layouts[number], fold: boolean) => {
+		const logoWidth = side || contentWidth;
+		const offset = " ".repeat(Math.floor((logoWidth - blockWidth(art)) / 2));
+		const logo = art.length ? [
+			...art.map((line) => offset + line),
+			center(theme.fg("muted", `v${VERSION}`), logoWidth),
+		] : [center(theme.fg("accent", "Pi"), logoWidth)];
+		const start = side ? side + gap : 0;
+		const hintWidth = hint ? visibleWidth(hint) : 0;
+		const showHint = !!hint && hintWidth <= contentWidth;
+		const endRows = showHint ? (dense ? 2 : 3) : 1;
+		const portraitTopInset = 1;
+		const budget = Math.max(side ? logo.length + portraitTopInset : 0, maxRows - endRows - (side ? 0 : logo.length + 1));
+		let hidden = 0;
+		const column = (keys: readonly Section[], area: number, rowLimit = budget) => {
+			const bodies = new Map(keys.map((key) => [key, { rows: resourceBody(key, data[key]!, area, theme), hidden: 0 }]));
+			const compose = () => resourceColumn(keys, !dense && area >= 14, theme, (key) => bodies.get(key)!.rows);
+			const full = compose();
+			if (full.length <= rowLimit) {
+				let spare = rowLimit - full.length;
+				for (const key of keys) {
+					if (!spare) break;
+					const body = bodies.get(key)!;
+					const rows = resourceBody(key, data[key]!, area, theme, body.rows.length + spare);
+					spare -= rows.length - body.rows.length;
+					bodies.set(key, { rows, hidden: 0 });
 				}
-				return 1;
-			};
-			lines = compose(choose(skillRows, (limit) => compose(limit, 1)), choose(extensionRows, (limit) => compose(1, limit)));
-		} else {
-			for (let limit = Math.min(Math.max(skillRows, extensionRows) - 1, largestLimit); limit >= 1; limit--) {
-				lines = compose(limit);
-				if (lines.length <= maxRows) break;
+				return compose();
 			}
-		}
+			if (!fold) return full;
+			const foldable = keys.filter((key) => key === "Skills" || key === "Extensions");
+			if (!foldable.length) return full;
+			const fixedRows = full.length - foldable.reduce((sum, key) => sum + bodies.get(key)!.rows.length, 0);
+			let remaining = rowLimit - fixedRows;
+			for (const [i, key] of foldable.entries()) {
+				const limit = Math.max(1, Math.floor(remaining / (foldable.length - i)));
+				const body = bodies.get(key)!;
+				const fitted = body.rows.length <= limit ? { rows: resourceBody(key, data[key]!, area, theme, limit), hidden: 0 } : fitResourceBody(key, data[key]!, area, limit, theme);
+				bodies.set(key, fitted);
+				remaining -= fitted.rows.length;
+			}
+			// Reuse leftover rows if a short or grouped list didn't spend its share.
+			for (const key of foldable) {
+				const body = bodies.get(key)!;
+				if (remaining > 0 && body.hidden) {
+					const limit = body.rows.length + remaining;
+					const full = resourceBody(key, data[key]!, area, theme, limit);
+					const fitted = full.length <= limit ? { rows: full, hidden: 0 } : fitResourceBody(key, data[key]!, area, limit, theme);
+					bodies.set(key, fitted);
+					remaining -= fitted.rows.length - body.rows.length;
+				}
+				hidden += bodies.get(key)!.hidden;
+			}
+			return compose();
+		};
+		const resourceWidth = contentWidth - start;
+		const splitWidth = resourceWidth - resourceGap;
+		const halfWidth = Math.floor(splitWidth / 2);
+		const leftWidth = dedicatedSkills ? Math.max(halfWidth, Math.min(Math.floor(splitWidth * 0.58), splitWidth - 30)) : halfWidth - 2;
+		let resources: string[];
+		if (dual) {
+			const rightWidth = splitWidth - leftWidth;
+			let left = column(leftKeys, leftWidth);
+			let right = column(rightKeys, rightWidth);
+			const height = Math.max(left.length, right.length);
+			if (fold && height > budget) {
+				// Reuse space beside an overfull column without increasing that
+				// column's own budget and making the view scroll even farther.
+				const leftLimit = Math.max(budget, right.length);
+				const rightLimit = Math.max(budget, left.length);
+				hidden = 0;
+				left = column(leftKeys, leftWidth, leftLimit);
+				right = column(rightKeys, rightWidth, rightLimit);
+			}
+			// Use allocated widths for wrapping, but actual widths for placement.
+			// Keep the rails together; a wide terminal can leave space on the right.
+			const usedLeft = blockWidth(left);
+			const spare = Math.max(0, splitWidth - usedLeft - blockWidth(right));
+			const gutter = Math.min(8, resourceGap + Math.floor(spare / 10));
+			resources = columns(left, right, usedLeft, gutter);
+		} else resources = column(active, resourceWidth);
+		const logoTop = Math.max(portraitTopInset, Math.floor((resources.length - logo.length) / 2));
+		const block = side ? columns([...Array<string>(logoTop).fill(""), ...logo], resources, side) : resources;
+		const visualLeft = side ? offset.length : 0;
+		const spare = Math.max(0, contentWidth - blockWidth(block));
+		const blockInset = side || dual ? Math.max(0, Math.min(10, Math.floor(spare / 3)) - visualLeft) : 0;
+		const aligned = block.map((line) => line ? " ".repeat(blockInset) + line : "");
+		const lines = side ? aligned : [...logo, "", ...aligned];
+		const hintStart = start + blockInset;
+		const end = showHint && hint ? [
+			...(dense ? [] : [""]),
+			hintStart + hintWidth <= contentWidth ? " ".repeat(hintStart) + theme.fg("dim", hint) : center(theme.fg("dim", hint), contentWidth),
+			"",
+		] : [""];
+		return { lines: [...lines, ...end], hidden };
+	};
+
+	// Try rearranging the full-size portrait before folding either list.
+	// Once folding is necessary, each column fits itself.
+	for (const layout of layouts) {
+		const full = render(layout, false);
+		if (full.lines.length <= maxRows) return insetLines(full.lines);
 	}
-	const indent = " ".repeat(inset);
-	return lines.map((line) => line ? indent + truncateToWidth(line, contentWidth) : "");
+	const best = layouts.map((layout) => render(layout, true)).sort((a, b) => {
+		const overflow = (lines: string[]) => Math.max(0, lines.length - maxRows);
+		return overflow(a.lines) - overflow(b.lines) || a.hidden - b.hidden;
+	})[0];
+	return insetLines(best.lines);
+
+	function insetLines(lines: string[]) {
+		const indent = " ".repeat(inset);
+		return lines.map((line) => line ? indent + truncateToWidth(line, contentWidth) : "");
+	}
 }
 
 // Pi 1.8 keeps resources in a separate document child without a public data
@@ -246,7 +359,7 @@ function spacer(node: Node | undefined): boolean {
 	return node?.constructor.name === "Spacer";
 }
 
-function findStartup(root: Pick<Node, "children">): { header: Node; panel: Node; owner: Node } | undefined {
+function findStartup(root: Pick<Node, "children">): { header: Node; panel: Node; owner: Node; chat: Node } | undefined {
 	const pending = [...(root.children ?? [])];
 	const seen = new Set<Node>();
 	while (pending.length) {
@@ -255,16 +368,16 @@ function findStartup(root: Pick<Node, "children">): { header: Node; panel: Node;
 		seen.add(node);
 		const [owner, panel, chat] = node.children;
 		const header = owner?.children?.find((child) => "onLogoClick" in child && typeof child.build === "function" && child.state);
-		if (node.children.length === 3 && header && panel?.children && chat?.children) return { header, panel, owner };
+		if (node.children.length === 3 && header && panel?.children && chat?.children) return { header, panel, owner, chat };
 		pending.push(...node.children);
 	}
 }
 
-export function attachStartupResources(tui: Pick<Node, "children"> & { terminal?: { rows: number } }, theme: StartupTheme): (() => void) | undefined {
+export function attachStartupResources(tui: Pick<Node, "children"> & { mode?: "fullscreen" | "regular"; terminal?: { rows: number } }, theme: StartupTheme): (() => void) | undefined {
 	if (process.env.PI_UI_NATIVE_STARTUP === "1") return;
 	const found = findStartup(tui);
 	if (!found) return;
-	const { header, panel, owner } = found;
+	const { header, panel, owner, chat } = found;
 	const nativeHeader = header.render;
 	const nativePanel = panel.render;
 	let children: Node[] | undefined;
@@ -288,10 +401,28 @@ export function attachStartupResources(tui: Pick<Node, "children"> & { terminal?
 		const hint = key ? (width < 40 ? `${key} · show all` : `${key} · full resources and shortcuts`) : undefined;
 		const retained = compact.retained.flatMap((child) => child.render(width));
 		const height = tui.terminal?.rows;
-		// Leave room for the prompt, status line and startup spacing. Diagnostics
-		// are never folded; subtract their height from the preview instead.
-		const budget = key && height && height > 0 ? Math.max(1, height - 9 - retained.length) : Infinity;
-		return [...renderStartupResources(width, compact.data, theme, hint, budget), ...retained];
+		// Pin only the empty fullscreen welcome page. Once chat starts, keep
+		// the hint with the resources instead of leaving a viewport-sized gap.
+		const pinHint = !!hint && tui.mode === "fullscreen" && chat.children?.length === 0;
+		let reservedRows = pinHint ? 7 : 6;
+		const mounted = tui.children;
+		if (pinHint && mounted?.length === 7 && mounted[0].children?.[1] === panel) {
+			// Pi 1.8 mounts the six input-dock components after the document.
+			// Include widgets and multiline input, plus one row of extra slack
+			// so the pinned hint does not make the welcome screen scrollable.
+			const dockRows = mounted.slice(1).reduce((sum, child) => sum + child.render(width).length, 0);
+			reservedRows = Math.max(reservedRows, dockRows + 3);
+		}
+		const budget = key && height && height > 0 ? Math.max(1, height - reservedRows - retained.length) : Infinity;
+		const rows = renderStartupResources(width, compact.data, theme, hint, budget);
+		if (pinHint && Number.isFinite(budget)) {
+			const hintRow = rows.length - 2;
+			if (rows[hintRow] && stripVTControlCharacters(rows[hintRow]).trim() === hint) {
+				const spacer = Array<string>(1 + Math.max(0, Math.floor(budget) - rows.length)).fill("");
+				return [...rows.slice(0, hintRow), ...retained, ...spacer, rows[hintRow].trimStart()];
+			}
+		}
+		return [...rows, ...retained];
 	};
 	header.render = compactHeader;
 	panel.render = compactPanel;

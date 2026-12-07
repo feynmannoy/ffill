@@ -4,9 +4,9 @@ Pi 的本地 TUI 扩展：启动资源面板、Powerline footer、`>` 输入提�
 
 ## 启动资源面板
 
-参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。窄屏把四类资源放在 Apex 像素标志下方；中屏把 Extensions 放在右栏；宽屏再让标志独占左栏。主栏按可用宽度等分，两侧留两格、栏间留四格。条目使用无序列表；长列表在栏内有空间时按从上到下的顺序分成小列，组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名。
+参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。头像取自 Neovim 的 `5-alpha.lua`，使用终端默认前景色；放在资源侧边时，头像至少比文字栏低一行。能并排时，Skills 放在左侧资源栏，Prompts 和 Extensions 固定在右侧；空间足够时头像在左侧另占一栏，整组内容保持适度左侧留白；窄屏则叠放资源。清单先用可用高度填满第一列，再依次开第二、第三列；列宽按名称计算，列距随剩余宽度在 2–5 格间调整。组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名。
 
-资源清单放不下时，Skills 和 Extensions 会按终端高度缩短，在底部显示剩余项数；Context、Prompts 和启动诊断不折叠。沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生完整清单、路径和按键帮助。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
+头像保留 Alpha 点阵，只裁掉第三行右侧多出的一格，让外缘为 30 列 × 14 行。高度不足时先尝试移到侧边，窗口窄到连 30 列也放不下时才显示文字 `Pi`，不缩放点阵。Skills 超过 12 个且横向空间足够时，Context 也移到右侧，让 Skills 独占一栏。资源仍放不下时，Skills 和 Extensions 按各自栏的剩余空间折叠并显示剩余项数；Context、Prompts 和启动诊断不折叠。沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生完整清单、路径和按键帮助。空白全屏欢迎页的提示贴在输入区上方，并为输入区组件和启动诊断预留高度。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
 
 ## Powerline footer
 
