@@ -1,6 +1,12 @@
 # ui
 
-Pi 的本地 TUI 扩展：Powerline footer、`>` 输入提示符、工具调用框和 thinking 样式。Pi 会自动发现本目录的 `index.ts`。
+Pi 的本地 TUI 扩展：启动资源面板、Powerline footer、`>` 输入提示符、工具调用框和 thinking 样式。Pi 会自动发现本目录的 `index.ts`。
+
+## 启动资源面板
+
+参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。窄屏把四类资源放在像素 π 下方；中屏把 Extensions 放在右栏；宽屏再让 π 独占左栏。主栏按可用宽度等分，两侧留两格、栏间留四格。条目使用无序列表；长列表在栏内有空间时按从上到下的顺序分成小列，组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名。
+
+沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生详细路径和按键帮助。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
 
 ## Powerline footer
 
@@ -194,6 +200,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 | `index.ts` | 注册工具框、thinking 样式、footer 和输入框 |
 | `editor.ts` | 在原生编辑区预留的空白中绘制 `>` |
 | `footer.ts` | 输入框上方的 Powerline 布局，以及底部的扩展状态 |
+| `startup-resources.ts` | 自适应启动布局，兼容 Pi 1.8 原生资源面板 |
 | `git-status.ts` | 异步读取 Git 分支和状态计数 |
 | `step-frames.ts` | `registerToolRenderer` + thinking 的 markdown transformer |
 | `frame.ts` | 纯绘制：圆角框、状态配色（读取 `SKILL.md` 用紫框）、宽度安全、点击折叠 |

@@ -6,7 +6,7 @@
 | --- | --- |
 | `extensions/guard` | 对部分高风险工具调用要求确认或直接拦截；非交互模式下，需要确认的操作会被拦截。 |
 | [`extensions/web-tools`](extensions/web-tools/README.md) | 搜索公开网页并读取网页内容。 |
-| [`extensions/ui`](extensions/ui/README.md) | 美化终端状态栏、输入提示符和工具调用的显示。 |
+| [`extensions/ui`](extensions/ui/README.md) | 优化启动资源、终端状态栏、输入提示符和工具调用的显示。 |
 
 ## 兼容性与边界
 

@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { type GitStatus, watchGitStatus } from "./git-status.ts";
+import { attachStartupResources } from "./startup-resources.ts";
 
 interface StatusLineState {
 	cwd: string;
@@ -182,8 +183,10 @@ export function registerFooter(pi: ExtensionAPI) {
 				}, plain, home),
 			};
 		}, { placement: "aboveEditor" });
+		// 用现有 TUI 工厂的生命周期挂载启动布局，不占用其它扩展的 header 槽。
 		// 底部只保留其它扩展通过 setStatus() 发布的状态，避免重复显示主状态行。
-		ctx.ui.setFooter((_tui, theme, data) => ({
+		ctx.ui.setFooter((tui, theme, data) => ({
+			dispose: attachStartupResources(tui, theme),
 			invalidate() {},
 			render: (width) => renderExtensionStatuses(width, theme, data.getExtensionStatuses().values()),
 		}));
