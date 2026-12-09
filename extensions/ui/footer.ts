@@ -20,14 +20,42 @@ const statusPalette = {
 	dark: {
 		path: rgbColor(209, 182, 149), model: rgbColor(141, 187, 235),
 		untracked: rgbColor(199, 158, 105), ahead: rgbColor(178, 190, 200),
+		segment: rgbColor(122, 170, 146),
 	},
 	light: {
 		path: rgbColor(118, 88, 56), model: rgbColor(36, 89, 143),
 		untracked: rgbColor(135, 90, 40), ahead: rgbColor(98, 111, 123),
+		segment: rgbColor(74, 118, 97),
 	},
 };
 const CACHE_LABEL = "cache in: ";
 const CACHE_DIVIDER = " · ";
+
+/**
+ * 其它扩展往状态行尾部加短段的约定（与调用方只共享 Symbol，不互相 import）：
+ *   `ffill.footer.segments.v1` → Map<id, () => string | null>
+ *   `ffill.footer.host.v1`     → { requestRender() }
+ * 没人注册段时，这条状态行与以前完全一样。
+ */
+export const FOOTER_SEGMENTS = Symbol.for("ffill.footer.segments.v1");
+export const FOOTER_HOST = Symbol.for("ffill.footer.host.v1");
+
+type SegmentRegistry = Map<string, () => string | null>;
+
+function collectSegments(): string[] {
+	const registry = (globalThis as unknown as Record<symbol, unknown>)[FOOTER_SEGMENTS] as SegmentRegistry | undefined;
+	if (!registry) return [];
+	const segments: string[] = [];
+	for (const render of registry.values()) {
+		try {
+			const value = render();
+			if (value) segments.push(value);
+		} catch {
+			// 一个段的渲染函数出错不该把整条状态行搞没。
+		}
+	}
+	return segments;
+}
 
 function formatTokens(tokens: number | null | undefined): string {
 	return tokens != null && Number.isFinite(tokens) && tokens >= 0 ? compactTokens.format(tokens).replace(/K$/, "k") : "—";
@@ -85,6 +113,8 @@ export function renderStatusLine(
 	state: StatusLineState,
 	plain = false,
 	home = homedir(),
+	/** 其它扩展投递的短段（如 `⠋ 2/3 sub`），接在状态行最右。 */
+	segments: readonly string[] = [],
 ): string[] {
 	if (width <= 0) return [];
 
@@ -109,11 +139,17 @@ export function renderStatusLine(
 	const usageText = () => usageLabel + usageCounts + usagePercent();
 	const cacheRead = formatTokens(state.cacheRead);
 	let showCache = cacheRead !== "—";
+	// 外部段（例如 `⠋ 2/3 sub`）总是最右；宽度不够时先牺牲 cache 段。
+	const segmentParts = segments.map((segment) => singleLine(segment)).filter(Boolean);
+	// 与 `cache in:` 保持同一种点分隔，Powerline 分隔符只在原生段之间用。
+	const segmentJoiner = plain ? " | " : CACHE_DIVIDER;
+	const segmentText = segmentParts.join(segmentJoiner);
+	const segmentWidth = segmentText ? visibleWidth(segmentJoiner) + visibleWidth(segmentText) : 0;
 	const used = () => {
 		const git = [branch, ...details.map(([text]) => text)].filter(Boolean).join(" ");
 		const left = [path, git].filter(Boolean).join(divider);
 		const right = [model + thinking, usageText()].join(divider) + (showCache ? CACHE_DIVIDER + CACHE_LABEL + cacheRead : "");
-		return (left ? visibleWidth(left) + gap : 0) + visibleWidth(right);
+		return (left ? visibleWidth(left) + gap : 0) + visibleWidth(right) + segmentWidth;
 	};
 	if (used() > width) details = [];
 	if (used() > width) showCache = false;
@@ -145,7 +181,11 @@ export function renderStatusLine(
 	const usage = (usageLabel && theme.fg("muted", usageLabel)) + (usageCounts && theme.fg("text", usageCounts)) + (pct && theme.fg(percentColor, pct));
 	const styledModel = model && theme.style(model, { fg: palette.model }) + (thinking && theme.fg("muted", thinking));
 	const styledCache = showCache ? theme.fg("dim", CACHE_DIVIDER) + theme.fg("muted", CACHE_LABEL) + theme.fg("text", cacheRead) : "";
-	const right = [styledModel, usage].filter(Boolean).join(styledDivider) + styledCache;
+	const styledSegments = segmentParts.length > 0
+		? segmentParts.map((segment) => theme.style(segment, { fg: palette.segment })).join(theme.fg("dim", segmentJoiner))
+		: "";
+	const right = [styledModel, usage].filter(Boolean).join(styledDivider) + styledCache +
+		(styledSegments ? theme.fg("dim", segmentJoiner) + styledSegments : "");
 	const padding = left ? " ".repeat(Math.max(gap, width - visibleWidth(left) - visibleWidth(right))) : "";
 	return [truncateToWidth(left + padding + right, width)];
 }
@@ -174,13 +214,20 @@ export function registerFooter(pi: ExtensionAPI) {
 				tui.requestRender();
 			});
 			stopGit = stop;
+			// 把重绘入口交给其它扩展：它们只负责发数据，位置和颜色归这里管。
+			const host = { requestRender: () => tui.requestRender() };
+			(globalThis as unknown as Record<symbol, unknown>)[FOOTER_HOST] = host;
 			return {
-				dispose: stop,
+				dispose: () => {
+					stop();
+					const current = (globalThis as unknown as Record<symbol, unknown>)[FOOTER_HOST];
+					if (current === host) delete (globalThis as unknown as Record<symbol, unknown>)[FOOTER_HOST];
+				},
 				invalidate() {},
 				render: (width) => renderStatusLine(width, theme, {
 					cwd: ctx.cwd, git, model: ctx.model?.id, thinkingLevel: ctx.thinkingLevel,
 					context: ctx.getContextUsage(), cacheRead: readCache(),
-				}, plain, home),
+				}, plain, home, collectSegments()),
 			};
 		}, { placement: "aboveEditor" });
 		// 用现有 TUI 工厂的生命周期挂载启动布局，不占用其它扩展的 header 槽。

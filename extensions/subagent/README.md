@@ -1,0 +1,127 @@
+# Subagent
+
+把一个自包含的任务交给独立上下文的子代理执行，只把最终报告带回主会话。角色是 Markdown 文件，工具只有一个 `subagent`。
+
+## 来源
+
+fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**（commit `ae40ab0`，2026-12-08），MIT。
+
+- 上游文档原本在 [`UPSTREAM-README.md`](UPSTREAM-README.md)，逐条覆盖每个参数和环境变量。
+- 上游维护者的仓库约定在 [`UPSTREAM-AGENTS.md`](UPSTREAM-AGENTS.md)。
+- 本目录**没有改动上游的调度/进程/会话逻辑**，只加了一个展示层（`ui/`）和一个打包适配：去掉上游 `package.json`/`package-lock.json`/`repro/`，由 ffill 根 `package.json` 的 `pi.extensions` 统一装载。
+- 改动集中在 `index.ts` 的四处接线（tracker / 快捷键 / 两个紧凑渲染器 / 会话生命周期）和新增的 `ui/` 目录；`runner.ts`、`agent*.ts`、`session-*.ts`、`output.ts`、`contract.ts` 与上游逐字一致。
+- 同步上游时：覆盖上述未改文件，再把 `index.ts` 的四处接线补回去。
+
+## 在 ffill 里的位置
+
+| 项目 | 值 |
+| --- | --- |
+| 扩展入口 | `./extensions/subagent/index.ts` |
+| 注册的工具 | `subagent`（+ `--subagent-max-depth`、`--subagent-prevent-cycles` 等启动 flag） |
+| 角色目录 | `~/.pi/agent/agents/*.md`、最近的 `.pi/agents/*.md` |
+| 新增宿主依赖 | `@earendil-works/pi-ai`、`@earendil-works/pi-agent-core`（已加进根 `package.json` 的 peerDependencies） |
+
+## 界面（ffill 适配）
+
+上游把结果画在主会话里的完整卡片，这里改成「主会话只留两行 + 状态栏提示 + Ctrl+O 面板」。模型拿到的工具结果内容**一个字都没变**，改的只是显示。
+
+### 状态栏
+
+状态行最右多一段灰绿色小字，位置在 `… · cache in: 171.6k · ⠋ 2/3 sub`：
+
+- 有任务在跑：`⠋ 2/3 sub`，每秒 8 帧的转圈；
+- 全跑完：`3 sub`（本次会话累计条数）；
+- 一条记录都没有：整段隐藏。
+
+### 面板与快捷键
+
+- 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套圆角框，但边框用灰绿色（`#7AAA96`）：框头 `subagent explore, reviewer · Alt+S`，折叠只留一行结果摘要。没装 ui 时退回自带的两行：`▸ subagent · explore` / `✓ subagent 1/1 · ↑2.4k ↓600 · Alt+S panel`。
+- 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开，`esc/q` 关闭。
+- 面板里的文字全部是英文（`subagents · 1/2 done`、`↑↓ select · enter expand · esc close`），状态栏段也是（`⠋ 1/2 sub`）。
+- 也可以用 `/subagents` 命令打开（非 TUI 模式下退化为一条 text 通知）。
+- 面板只为**本次会话**的记录服务，关掉 pi 就没了；命名会话（`session:`）的子会话仍在磁盘上，可用 `pi -r` 打开。
+
+#### 快捷键为什么是 Alt+S
+
+`ctrl+o` 是 Pi 的保留键：`app.tools.expand` 会直接拦掉扩展注册（启动时报 `conflicts with built-in shortcut`），`app.tree.filter.cycleForward` 也会刷一条警告。所以这里**压根不去试 `ctrl+o`**，直接从 `alt+s` 开始挑第一个没被用户 `keybindings.json` 占用的键：`alt+s → alt+p → ctrl+alt+s → f9`。
+
+实际用的键会印在两处：主会话结果行（`Alt+S panel`）和框头（`subagent explore, reviewer · Alt+S`）。启动时不再弹任何提示。想换键，改 `~/.pi/agent/keybindings.json` 里对应的绑定即可（例如把 `alt+s` 绑给别的动作，扩展会自动退到 `alt+p`）。
+
+### 与 ffill/ui 的关系
+
+两边**互不 import、可各自单独安装**，只靠 `globalThis` 上的两个 Symbol 说话：
+
+| Symbol | 提供方 | 内容 |
+| --- | --- | --- |
+| `ffill.footer.segments.v1` | subagent | `Map<id, () => string \| null>`，ui 每次重绘时取一次 |
+| `ffill.footer.host.v1` | ui | `{ requestRender() }`，subagent 用它触碰重绘驱动动画 |
+
+- 没装 ui：subagent 退回 `ctx.ui.setStatus()`，Pi 默认 footer 里照样看得到 `⠋ 1/1 sub`，只是不分颜色、不在状态行末尾。
+- 没装 subagent：ui 的段注册表为空，状态行与以前逐字一致（有测试卡住这一点）。
+- 面板完全不依赖 ui；ui 的 step-frames 对 `subagent` 是 `skip`，不会把两行套框。
+
+## 用法
+
+角色文件 = YAML frontmatter + 系统提示正文：
+
+```markdown
+---
+name: code-reviewer
+description: 审查改动中的逻辑错误、边界情况和一致性
+tools: read, grep, find, ls
+model: openai/gpt-5.2
+thinking: high
+---
+
+你是一个严格的代码审查者。给出文件路径和行号，不要泛泛而谈。
+```
+
+主代理会在系统提示里看到一行一角色的清单（走 Pi 的 `sections.subagents`，改清单只 patch 这一节，不打掉 prompt 缓存）。需要时它自己调用：
+
+```json
+{ "calls": [{ "agent": "code-reviewer", "prompt": "审查 src/auth.ts 的改动" }] }
+```
+
+要点：
+
+- **默认不继承父会话**（`initialContext: "empty"`）。要带上下文就显式传 `initialContext: "parent"`；子任务的 prompt 仍要自包含。
+- **命名会话**（`session: "review-auth"`）可以把同一个子代理的对话续下去，但它只在父会话已持久化、且该角色+cwd 组合下有效。
+- 一次最多 8 个 call，并发 4；默认委派深度 3 层，循环委派默认拦截。
+- 没有设置任何角色时，**首次启动会在 `~/.pi/agent/agents/explore.md` 自动创建一个起步角色**（这是上游行为）。
+
+### 三个可调项（一般不用动）
+
+| 开关 | 默认 | 作用 |
+| --- | --- | --- |
+| `--subagent-max-depth <n>` / `PI_SUBAGENT_MAX_DEPTH` | `3` | 子代理还能不能再往下派 |
+| `--no-subagent-prevent-cycles` / `PI_SUBAGENT_PREVENT_CYCLES` | 开启 | 拦截 A→B→A 的循环委派 |
+| `PI_SUBAGENT_DENY_AGENTS` | 空 | JSON 数组，禁止主代理调用的角色名 |
+
+## 已知问题（来自本地代码审查，未修改）
+
+- **符号链接路径**：插件用 `fs.realpathSync` 处理 cwd，而 Pi 的 `SessionManager.findById` 不解符号链接。项目路径含软链（macOS 的 `/tmp`、`/var/folders`）时，命名会话可能被判定为“新建”。不用 `session` 参数就不会遇到。
+- **测试在 macOS 上是红的**：`test/` 共 186 个用例，macOS + Node 26 下 174 通过、12 失败（11 个是 `/var` 与 `/private/var` 的路径断言，1 个假设 20k 层嵌套 `JSON.stringify` 会抛错，Node 26 不会）。因此**没有接入 ffill 的默认 `npm test`**，见下方命令。
+- **`runner-events.js` / `runner-cli.js` 是未类型化的 JS**（上游 `checkJs: false`），类型检查覆盖不到事件解析和 CLI 参数继承。
+
+## 开发
+
+新增的展示层在 `ui/`，单元测试也随之放在 `ui/*.test.ts`，已被 ffill 的 `npm test` 覆盖（不启动任何 pi 子进程，秒级完成）：
+
+- `ui/live.test.ts` — 运行状态机、编号、状态栏文案
+- `ui/panel.test.ts` — 左三右七布局、宽度精确、滚动窗口、键盘交互
+- `ui/compact.test.ts` — 没装 ui 时主会话两行的文案
+- `ui/status.test.ts` — 段注册 / 回退 setStatus / 重绘请求
+- `ui/keys.test.ts` — 面板快捷键的占用判断与回退顺序
+
+上游那套集成测试仍然**无法在 ffill 里直接跑**（子进程靠 `node_modules` 解析宿主包，而 ffill 刻意不装，否则会和宿主各持一份 `pi-tui`）。要验证上游行为，在独立 clone 里跑：
+
+```sh
+git clone https://github.com/mjakl/pi-subagent /tmp/mjakl && cd /tmp/mjakl
+npm install && npx tsc --noEmit && npm test   # macOS/Node 26 上预期 174 过、12 败
+```
+
+单独试载这一个扩展（不写入设置）：
+
+```sh
+pi -e /absolute/path/to/ffill/extensions/subagent
+```

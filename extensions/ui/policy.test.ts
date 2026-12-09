@@ -17,10 +17,10 @@ const ownRenderers = { renderCall: () => ({ render: () => [], invalidate() {} })
 
 test("默认加载扩展自带的套框规则", () => {
 	const config = loadConfig();
-	for (const tool of ["codemode", "subagent"]) {
-		assert.deepEqual(decide(tool, ownRenderers, config), { skip: true, conflict: false });
-	}
+	assert.deepEqual(decide("codemode", ownRenderers, config), { skip: true, conflict: false });
 	assert.deepEqual(decide("web_search", ownRenderers, config), { skip: false, conflict: false });
+	// subagent 现在也套框：灰绿框 + 不标 ⚠（已在 quiet 里）。
+	assert.deepEqual(decide("subagent", ownRenderers, config), { skip: false, conflict: false });
 });
 
 test("配置文件缺失、写坏、字段类型不对：都退回默认，不抛", (t) => {

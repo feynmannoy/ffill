@@ -10,17 +10,24 @@ import {
 	type Component,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
+	rgbColor,
 	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 
 export type FrameStatus = "running" | "success" | "error";
 const SKILL_TOKEN = "thinkingHigh"; // Pi 内置主题中的紫色。
-export type FrameToken = "success" | "error" | "warning" | "dim" | "muted" | typeof SKILL_TOKEN;
+/** 自定义色调：灰绿色，和状态行里的 `⠋ 2/3 sub` 同一支颜色。 */
+const SUBAGENT_TONE = { dark: rgbColor(122, 170, 146), light: rgbColor(74, 118, 97) } as const;
+export type FrameToken = "success" | "error" | "warning" | "dim" | "muted" | typeof SKILL_TOKEN | "subagent";
 
 export interface FrameTheme {
-	fg(token: FrameToken, text: string): string;
+	/** 只接受主题自带的 token；`subagent` 走 style()，不经过这里。 */
+	fg(token: Exclude<FrameToken, "subagent">, text: string): string;
 	bold(text: string): string;
+	/** 自定义 RGB 需要 style；老主题接口没提供时降级为无色。 */
+	style?(text: string, options: { fg: ReturnType<typeof rgbColor> }): string;
+	appearance?: "dark" | "light";
 }
 
 export interface FrameState {
@@ -44,6 +51,8 @@ export interface FrameState {
 	invalidate: () => void;
 	/** 这一步的工具自带渲染器（通常是另一个扩展的），被我们的框顶掉了。 */
 	conflict?: boolean;
+	/** 框的色调覆盖；`subagent` 用灰绿色，不再跟工具状态走。 */
+	tone?: "subagent";
 	/**
 	 * 结果槽的组件是否已建出来。pi 在第一次
 	 * 增量结果时就会建 tail（用 isPartial 标记），此时 status 仍是 running ——
@@ -60,9 +69,10 @@ export function isExpanded(state: FrameState): boolean {
 	return state.override ?? state.hostExpanded;
 }
 
-function borderToken(status: FrameStatus): FrameToken {
-	if (status === "error") return "error";
-	if (status === "running") return "warning";
+function borderToken(state: FrameState): FrameToken {
+	if (state.tone === "subagent") return "subagent";
+	if (state.status === "error") return "error";
+	if (state.status === "running") return "warning";
 	return "success";
 }
 
@@ -87,6 +97,10 @@ function paint(theme: FrameTheme, token: FrameToken, text: string): string {
 	const missing = missingTokens.get(theme);
 	if (missing?.has(token)) return text;
 	try {
+		if (token === "subagent") {
+			if (!theme.style) return text;
+			return theme.style(text, { fg: SUBAGENT_TONE[theme.appearance ?? "dark"] });
+		}
 		return theme.fg(token, text);
 	} catch {
 		// 只有"主题没有这个 token"会走到这里；其它异常也一并降级，总比崩屏好。
@@ -164,7 +178,7 @@ export class StepFrame implements Component {
 		if (inner < MIN_INNER) return this.role === "head" ? fallbackLines(this.state, width) : [];
 
 		const theme = this.theme;
-		const token = this.state.isSkillRead ? SKILL_TOKEN : borderToken(this.state.status);
+		const token = this.state.isSkillRead ? SKILL_TOKEN : borderToken(this.state);
 		const contentWidth = inner - 4;
 		const inset = " ".repeat(this.pad);
 		const lines: string[] = [];

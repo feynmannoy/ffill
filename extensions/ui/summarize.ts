@@ -185,6 +185,16 @@ export function skillReadName(toolName: string, args: unknown): string | undefin
  * 这样 `read ~/dictation/AGENTS.md` 就是 `read AGENTS.md`，目录再长也不占地方。
  */
 export function stepTitle(toolName: string, args: unknown): string {
+	if (toolName === "subagent") {
+		const calls = (args as { calls?: unknown } | undefined)?.calls;
+		const roles = Array.isArray(calls)
+			? [...new Set(calls.map((call) => (call as { agent?: unknown })?.agent).filter((name): name is string => typeof name === "string" && name.length > 0))]
+			: [];
+		if (roles.length === 0) return "subagent";
+		const shown = roles.length <= 2 ? roles.join(", ") : `${roles.slice(0, 2).join(", ")} +${roles.length - 2}`;
+		return `subagent ${shown}`;
+	}
+
 	if (toolName === "bash") {
 		const command = asString((args as Record<string, unknown> | undefined)?.command);
 		return commandSummary(command) || "bash";

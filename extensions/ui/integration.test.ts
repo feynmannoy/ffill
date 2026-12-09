@@ -404,11 +404,39 @@ test("未跳过的工具都能被框住（内置 / MCP / 扩展工具 / 无渲�
 	}
 });
 
-test("扩展自带的跳过规则保留 subagent 和 codemode 的原渲染器", () => {
-	for (const name of ["subagent", "codemode"]) {
+test("扩展自带的跳过规则保留 codemode 的原渲染器", () => {
+	const base = otherExtensionBase();
+	const renderers = captureRenderers("codemode", base);
+	assert.equal(renderers.renderShell, undefined);
+	assert.equal(renderers.renderCall, base.renderCall);
+});
+
+test("subagent 也套框，标题带角色名和面板快捷键，且不标 ⚠", () => {
+	(globalThis as unknown as Record<symbol, unknown>)[Symbol.for("ffill.subagent.panel.v1")] = "Alt+S";
+	try {
 		const base = otherExtensionBase();
-		const renderers = captureRenderers(name, base);
-		assert.equal(renderers.renderShell, undefined);
-		assert.equal(renderers.renderCall, base.renderCall);
+		const renderers = captureRenderers("subagent", base);
+		assert.equal(renderers.renderShell, "self");
+		const component = new ToolExecutionComponent(
+			"subagent",
+			"call-subagent",
+			{ calls: [{ agent: "explore", prompt: "a" }, { agent: "reviewer", prompt: "b" }] },
+			{ outputPad: 1 },
+			renderers as never,
+			noopUi as never,
+			"/tmp",
+		);
+		component.markExecutionStarted();
+		component.updateResult(
+			{ content: [{ type: "text", text: "2/2 succeeded" }], details: undefined, isError: false, durationMs: 5 },
+			false,
+		);
+		const lines = component.render(90).filter((line) => line.trim() !== "");
+		widths(lines, 90);
+		assert.match(lines[0], /╭─ ✔ subagent explore, reviewer · Alt\+S /);
+		assert.doesNotMatch(lines.join("\n"), /⚠/);
+		assert.match(lines.at(-1) ?? "", /╰─+╯/);
+	} finally {
+		delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("ffill.subagent.panel.v1")];
 	}
 });

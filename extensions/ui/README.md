@@ -16,13 +16,26 @@ Pi 的本地 TUI 扩展：启动资源面板、Powerline footer、`>` 输入提�
 
 目录用暖沙色，模型名用天蓝色，推理档位保持淡色。Git 分支在干净、有改动和有冲突时分别用成功、警告和错误色。其它扩展通过 `setStatus()` 发布的状态仍显示在输入框下方。
 
+### 其它扩展的尾段
+
+状态行最右可以接别的扩展投递的短段（例如 subagent 的 `⠋ 2/3 sub`），用灰绿色，与 `cache in:` 用同一个 `·` 分隔。两个扩展只通过全局对象上的 Symbol 交流，谁都不 import 对方：
+
+| Symbol | 方向 | 内容 |
+| --- | --- | --- |
+| `ffill.footer.segments.v1` | 外部写，ui 读 | `Map<id, () => string \| null>`；返回 `null` 就隐藏这一段 |
+| `ffill.footer.host.v1` | ui 写，外部读 | `{ requestRender() }`；外部自己跑动画定时器，该调用就触发重绘 |
+
+没有扩展注册段时，这条状态行与以前逐字一致。段太宽时先牺牲 `cache in:`，再让整行裁切。示例见 `../subagent/ui/status.ts`。
+
 Git 只显示非零计数：`+` 暂存、`~` 未暂存、`?` 未跟踪、`!` 冲突、`↑`/`↓` 相对本地上游记录领先/落后的提交数（不会联网 fetch）。`~` 跟随分支名的颜色，`+` 用成功色，`!` 用错误色，`?` 用柔琥珀，`↑` 用银灰，`↓` 用警告色；领先或落后不影响分支名的工作区状态色。未跟踪目录折算为一项。窄窗口先收起 Git 计数和缓存，再隐藏 Git 分支、缩短目录；更窄时收起上下文数字和推理档位，优先保留模型和上下文百分比。
 
 默认使用 Powerline 分隔符和 Git 分支图标；字体不支持时，用 `PI_UI_PLAIN_FOOTER=1 pi` 启动，分别换成 `|` 和 `git:`。本扩展已接管 Pi 的 footer，无需同时启用 `pi-powerline-footer`。
 
 ## 输入框
 
-首个可见编辑行以 `>` 开头，换行与正文对齐。提示符只影响显示，不会进入草稿或发送内容；原生边框、快捷键、补全和编辑行为不变。如果已有扩展接管输入框，`ui` 不覆盖它。
+输入框上下两条边框和行首的 `>` 都是蓝色（dark `#7AA8E0` / light `#3468A8`），正文不着色；Pi 内嵌在顶边里的 working 状态文本仍用它自己的颜色。实现只替换了 `borderColor` 并把它定义成只读访问器——Pi 在推理档位或模型变化时会执行 `editor.borderColor = theme.getThinkingBorderColor(level)`，普通赋值会被这层访问器忽略，所以输入框始终是同一支蓝色（bash 模式也不再变色）。圆角、padding、光标、补全、鼠标列宽全走原生逻辑。
+
+首个可见编辑行以 `>` 开头，换行与正文对齐。提示符只影响显示，不会进入草稿或发送内容；原生快捷键、补全和编辑行为不变。如果已有扩展接管输入框，`ui` 不覆盖它。
 
 ## Step frames
 
@@ -126,13 +139,21 @@ PY
 
 ## 和别的 UI 扩展共存：框头会标 `⚠`
 
-step-frames 会给**每个**工具调用套框，包括别的扩展注册的工具（subagent、todo、MCP bridge…）。
+step-frames 会给**每个**工具调用套框，包括别的扩展注册的工具（todo、MCP bridge…）。`subagent` 也套框，只是边框用灰绿色，并把结果摘要折成一行。
 如果那个工具自己带 `renderCall` / `renderResult`（作者已经配好了自己的卡片），我们的框会把它顶掉——
 所以这种情况框头会多一个 `⚠`：
 
 ```
- ╭─ ✔ ⚠ subagent ────────────────────────────── 138ms ─╮
+ ╭─ ✔ ⚠ some-extension-tool ─────────────────── 138ms ─╮
  │ done                                                 │
+ ╰──────────────────────────────────────────────────────╯
+```
+
+`subagent` 不标 `⚠`：它在 `step-frames.json` 的 `quiet` 里，且框头会显示角色名与打开面板的键：
+
+```
+ ╭─ ✔ subagent explore, reviewer · Alt+S ─────── 0.4s ─╮
+ │ 2/2 succeeded                                        │
  ╰──────────────────────────────────────────────────────╯
 ```
 
@@ -171,7 +192,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 | `bash` `read` `write` `edit` `grep` `find` `ls` `powershell` | pi 内置 | 套框（不标 ⚠） | 它们的就是默认渲染，抢是本分 |
 | `web_search` `fetch_content` … （web-access 六个） | pi-web-access | **quiet** | 同上；想拿回策展卡片就挪到 `skip` |
 | `codemode` | pi 的 `codemodeRenderers` | **skip** | 它的渲染器会显示脚本正文 + 计时，套框后代码就看不到了 |
-| `subagent` | pi-subagents 的进度卡 | **skip** | 进度/耗时/子任务状态都在卡片里，框会全吃掉 |
+| `subagent` | `extensions/subagent` | **quiet + 灰绿框** | 边框改用灰绿色（`#7AAA96`），框头带角色名与面板键；进 `quiet` 是因为它自带渲染器，不标 ⚠ |
 | `tool_search` `subagent_launch` `subagents_enable` `contact_supervisor` | 无 | 套框 | 没有自带渲染器，框不会顶掉任何东西 |
 
 想看某个工具原本的样子：把它从 `quiet` 挪到 `skip`（或反过来）。
@@ -199,7 +220,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 |---|---|
 | `index.ts` | 注册工具框、thinking 样式、footer 和输入框 |
 | `editor.ts` | 在原生编辑区预留的空白中绘制 `>` |
-| `footer.ts` | 输入框上方的 Powerline 布局，以及底部的扩展状态 |
+| `footer.ts` | 输入框上方的 Powerline 布局、外部尾段注册表，以及底部的扩展状态 |
 | `startup-resources.ts` | 自适应启动布局，兼容 Pi 1.8 原生资源面板 |
 | `git-status.ts` | 异步读取 Git 分支和状态计数 |
 | `step-frames.ts` | `registerToolRenderer` + thinking 的 markdown transformer |

@@ -18,6 +18,14 @@ import { commandFor, formatDuration, skillReadName, stepTitle, summarizeOutcome 
 /** 行内共享状态里用来标记"已初始化"的私有字段。 */
 const INITIALIZED = "__stepFrame";
 
+/** subagent 扩展把"打开面板的键"放在这个 Symbol 上，框头顺带提示一下。 */
+const SUBAGENT_PANEL_HINT = Symbol.for("ffill.subagent.panel.v1");
+
+function panelHint(): string {
+	const value = (globalThis as unknown as Record<symbol, unknown>)[SUBAGENT_PANEL_HINT];
+	return typeof value === "string" ? value : "";
+}
+
 type RowState = FrameState & { [INITIALIZED]?: true };
 type RenderCall = NonNullable<ToolRenderers["renderCall"]>;
 
@@ -33,7 +41,10 @@ function rowState(ctx: Parameters<RenderCall>[2], toolName: string, args: unknow
 	// 参数会流式到达，标题和样式每次重算；折叠覆盖和结果状态保留。
 	const skillName = skillReadName(toolName, args);
 	state.isSkillRead = skillName !== undefined;
-	state.title = skillName ? `read skill: ${skillName}` : stepTitle(toolName, args);
+	const baseTitle = skillName ? `read skill: ${skillName}` : stepTitle(toolName, args);
+	const hint = toolName === "subagent" ? panelHint() : "";
+	state.tone = toolName === "subagent" ? "subagent" : undefined;
+	state.title = hint ? `${baseTitle} · ${hint}` : baseTitle;
 	state.command = commandFor(toolName, args);
 	state.hostExpanded = ctx.expanded === true;
 	state.invalidate = ctx.invalidate;

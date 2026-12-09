@@ -5,10 +5,10 @@
     "websearch_search",
     "fetch_content",
     "get_search_content",
-    "source_check"
+    "source_check",
+    "subagent"
   ],
   "skip": [
-    "codemode",
-    "subagent"
+    "codemode"
   ]
 }
