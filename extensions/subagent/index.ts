@@ -791,7 +791,77 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // Delegation is opt-in per session: the tool is registered inactive and the
+  // agent catalog is only injected while it is active, so a session that never
+  // runs /subagent pays nothing for either.
+  const delegationOffHint = "Run /subagent to include it.";
   let discoveredAgents: AgentConfig[] = [];
+
+  function discoverCatalog(ctx: ExtensionContext): AgentConfig[] | undefined {
+    try {
+      discoveredAgents = discoverEffectiveAgentsWithStarter(
+        ctx.cwd,
+        shouldIncludeProjectAgents(ctx.cwd, ctx.isProjectTrusted()),
+        ownerContext,
+      ).discovery.agents.filter((agent) => !denyPolicy.names.has(agent.name));
+    } catch (error) {
+      discoveredAgents = [];
+      ctx.ui.notify(String(error), "error");
+      return;
+    }
+    return discoveredAgents;
+  }
+
+  pi.registerCommand("subagent", {
+    description: "Turn the subagent tool and agent catalog on or off for this session",
+    handler: async (args, ctx) => {
+      const action = args.trim().toLowerCase() || "on";
+      const active = pi.getActiveTools().includes("subagent");
+      if (action !== "on" && action !== "off") {
+        ctx.ui.notify(
+          `Usage: /subagent [on|off]. Delegation is ${active ? "on" : "off"} (${discoveredAgents.length} agents).`,
+          "info",
+        );
+        return;
+      }
+      if (action === "off") {
+        if (!active) {
+          ctx.ui.notify(`Subagent delegation is already off. ${delegationOffHint}`, "info");
+          return;
+        }
+        pi.setActiveTools(pi.getActiveTools().filter((name) => name !== "subagent"));
+        ctx.ui.notify("Subagent delegation off. Requests no longer declare the tool or its agent catalog.", "info");
+        return;
+      }
+      if (denyPolicy.error) {
+        ctx.ui.notify(denyPolicy.error, "error");
+        return;
+      }
+      if (!canDelegate) {
+        ctx.ui.notify(
+          `Subagent delegation is unavailable at depth ${currentDepth}/${maxDepth}. ${delegationOffHint}`,
+          "info",
+        );
+        return;
+      }
+      if (!discoverCatalog(ctx)) return;
+      if (discoveredAgents.length === 0) {
+        ctx.ui.notify(
+          "No subagents found, so delegation stays off. Add role files under ~/.pi/agent/agents/ or .pi/agents/.",
+          "info",
+        );
+        return;
+      }
+      if (!active) pi.setActiveTools([...pi.getActiveTools(), "subagent"]);
+      const names = discoveredAgents.map((agent) => agent.name).join(", ");
+      ctx.ui.notify(
+        active
+          ? `Subagent delegation is already on (${discoveredAgents.length} agents: ${names}).`
+          : `Subagent delegation on (${discoveredAgents.length} agents: ${names}). /subagent off to stop injecting it.`,
+        "info",
+      );
+    },
+  });
 
   // Auto-discover agents on session start.
   pi.on("session_start", async (_event, ctx) => {
@@ -859,13 +929,15 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  // Register the subagent tool.
+  // Register the subagent tool. It starts inactive so an unused session does not
+  // pay for the tool schema, the description, or the agent catalog.
   if (canDelegate) {
     pi.registerTool({
       name: "subagent",
       label: "Subagent",
       description: formatSubagentToolDescription(),
       parameters: SubagentParams,
+      defaultActive: false,
 
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
         if (denyPolicy.error) {
