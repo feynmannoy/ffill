@@ -6,7 +6,7 @@
   "type": "module",
   "description": "补全 Pi 的基础拦截、联网、子代理与终端界面能力",
   "scripts": {
-    "test": "node --import ./extensions/ui/test-hooks.mjs --test extensions/guard/*.test.ts extensions/ui/*.test.ts extensions/web-tools/*.test.ts extensions/subagent/ui/*.test.ts extensions/subagent/test/lazy-activation.test.mjs"
+    "test": "node --import ./extensions/ui/test-hooks.mjs --test extensions/guard/*.test.ts extensions/ui/*.test.ts extensions/web-tools/*.test.ts extensions/subagent/ui/*.test.ts extensions/subagent/test/lazy-activation.test.mjs extensions/subagent/test/contract.test.mjs"
   },
   "pi": {
     "extensions": [

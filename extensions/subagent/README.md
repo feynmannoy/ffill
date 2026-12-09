@@ -9,15 +9,15 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 - 上游文档原本在 [`UPSTREAM-README.md`](UPSTREAM-README.md)，逐条覆盖每个参数和环境变量。
 - 上游维护者的仓库约定在 [`UPSTREAM-AGENTS.md`](UPSTREAM-AGENTS.md)。
 - 本目录**没有改动上游的调度/进程/会话逻辑**，只加了一个展示层（`ui/`）和一个打包适配：去掉上游 `package.json`/`package-lock.json`/`repro/`，由 ffill 根 `package.json` 的 `pi.extensions` 统一装载。
-- 改动集中在 `index.ts` 的五处接线（tracker / 快捷键 / 两个紧凑渲染器 / 会话生命周期 / 工具的按需激活与 `/subagent` 命令）和新增的 `ui/` 目录；`runner.ts`、`agent*.ts`、`session-*.ts`、`output.ts`、`contract.ts` 与上游逐字一致。
-- 同步上游时：覆盖上述未改文件，再把 `index.ts` 的五处接线补回去。
+- 改动集中在 `index.ts` 的五处接线（tracker / 快捷键 / 两个紧凑渲染器 / 会话生命周期 / 工具的按需激活与 `/subagent-toggle` 命令）、新增的 `ui/` 目录，以及 `contract.ts` 里角色清单的精简规则（只保留 use-when 触发句 + 截断 hint）；`runner.ts`、`agent*.ts`、`session-*.ts`、`output.ts` 与上游逐字一致。
+- 同步上游时：覆盖上述未改文件，再把 `index.ts` 的五处接线和 `contract.ts` 的精简规则补回去。
 
 ## 在 ffill 里的位置
 
 | 项目 | 值 |
 | --- | --- |
 | 扩展入口 | `./extensions/subagent/index.ts` |
-| 注册的工具 | `subagent`（默认**未激活**，`/subagent` 打开；`--tools subagent` 可让它始终激活） |
+| 注册的工具 | `subagent`（默认**未激活**，`/subagent-toggle` 打开；`--tools subagent` 可让它始终激活） |
 | 角色目录 | `~/.pi/agent/agents/*.md`、最近的 `.pi/agents/*.md` |
 | 新增宿主依赖 | `@earendil-works/pi-ai`、`@earendil-works/pi-agent-core`（已加进根 `package.json` 的 peerDependencies） |
 
@@ -38,7 +38,7 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 - 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套圆角框，但边框用灰绿色（`#7AAA96`）：框头 `subagent explore, reviewer · Alt+S`，折叠只留一行结果摘要。没装 ui 时退回自带的两行：`▸ subagent · explore` / `✓ subagent 1/1 · ↑2.4k ↓600 · Alt+S panel`。
 - 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开；再按一次打开键（默认 `Alt+S`）或 `esc`/`q` 关闭。
 - 面板里的文字全部是英文（`subagents · 1/2 done`、`↑↓ select · enter expand · esc close`），状态栏段也是（`⠋ 1/2 sub`）。
-- 也可以用 `/subagents` 命令打开（非 TUI 模式下退化为一条 text 通知）。注意名字差一个字母：`/subagent` 是委派开关，`/subagents` 是运行记录面板。
+- 也可以用 `/subagents` 命令打开（非 TUI 模式下退化为一条 text 通知）。委派开关是 `/subagent-toggle`，两者不会混。
 - 面板只为**本次会话**的记录服务，关掉 pi 就没了；命名会话（`session:`）的子会话仍在磁盘上，可用 `pi -r` 打开。
 
 #### 快捷键为什么是 Alt+S
@@ -76,7 +76,7 @@ thinking: high
 你是一个严格的代码审查者。给出文件路径和行号，不要泛泛而谈。
 ```
 
-主代理会在系统提示里看到一行一角色的清单（走 Pi 的 `sections.subagents`，改清单只 patch 这一节，不打掉 prompt 缓存）——前提是这个会话里执行过 `/subagent`，见上面的「上下文成本」。需要时它自己调用：
+主代理会在系统提示里看到一行一角色的清单（走 Pi 的 `sections.subagents`，改清单只 patch 这一节，不打掉 prompt 缓存）——前提是这个会话里执行过 `/subagent-toggle`，见上面的「上下文成本」。需要时它自己调用：
 
 ```json
 { "calls": [{ "agent": "code-reviewer", "prompt": "审查 src/auth.ts 的改动" }] }
@@ -99,15 +99,17 @@ thinking: high
 
 ## 上下文成本（默认不占）
 
+精简规则（`contract.ts`）：角色清单里每个角色只留**触发句**，不再粘整段 description——取句子里以 `Use`/`Prefer` 开头的那句（没有就取首句），硬上限 160 字符；`sessionHint` 也截到 120 字符。本机 5 个角色从 1586 字符降到 713 字符（约 397 → 178 tokens）。
+
 委派按会话**按需开启**：工具注册时带 `defaultActive: false`，所以没用它的会话里，请求里既没有 `subagent` 的工具声明，也没有可用角色清单。
 
-- `/subagent`：把 `subagent` 加进活动工具集，下一轮请求开始带上工具 schema、描述和角色清单。
-- `/subagent off`：从活动工具集移除，下一轮起不再发送。
-- `/subagent`（无参数）或 `on`：幂等开启；其他参数只回报当前状态。
+- `/subagent-toggle`：把 `subagent` 加进活动工具集，下一轮请求开始带上工具 schema、描述和角色清单。
+- `/subagent-toggle off`：从活动工具集移除，下一轮起不再发送。
+- `/subagent-toggle`（无参数）或 `on`：幂等开启；其他参数只回报当前状态。
 
 开启后的固定开销（本机 5 个角色实测）：系统提示里的角色清单约 1.5k 字符（≈380 tokens），工具 schema + 描述约 1.8k 字符（≈440 tokens），合计约 **800 tokens/请求**。关着的时候是 0。
 
-想让某个会话总是带着它，就照旧用 `--tools subagent` 或 `settings.json` 的 `defaultTools` 把它点名激活，`defaultActive: false` 不会挡住显式激活。非交互用法（`pi -p`、脚本、RPC）没有机会敲 `/subagent`，也必须显式点名，例：`pi -p --tools subagent "..."`。
+想让某个会话总是带着它，就照旧用 `--tools subagent` 或 `settings.json` 的 `defaultTools` 把它点名激活，`defaultActive: false` 不会挡住显式激活。非交互用法（`pi -p`、脚本、RPC）没有机会敲 `/subagent-toggle`，也必须显式点名，例：`pi -p --tools subagent "..."`。
 
 ## 已知问题（来自本地代码审查，未修改）
 

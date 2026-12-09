@@ -793,8 +793,8 @@ export default function (pi: ExtensionAPI) {
 
   // Delegation is opt-in per session: the tool is registered inactive and the
   // agent catalog is only injected while it is active, so a session that never
-  // runs /subagent pays nothing for either.
-  const delegationOffHint = "Run /subagent to include it.";
+  // runs /subagent-toggle pays nothing for either.
+  const delegationOffHint = "Run /subagent-toggle to include it.";
   let discoveredAgents: AgentConfig[] = [];
 
   function discoverCatalog(ctx: ExtensionContext): AgentConfig[] | undefined {
@@ -812,14 +812,14 @@ export default function (pi: ExtensionAPI) {
     return discoveredAgents;
   }
 
-  pi.registerCommand("subagent", {
+  pi.registerCommand("subagent-toggle", {
     description: "Turn the subagent tool and agent catalog on or off for this session",
     handler: async (args, ctx) => {
       const action = args.trim().toLowerCase() || "on";
       const active = pi.getActiveTools().includes("subagent");
       if (action !== "on" && action !== "off") {
         ctx.ui.notify(
-          `Usage: /subagent [on|off]. Delegation is ${active ? "on" : "off"} (${discoveredAgents.length} agents).`,
+          `Usage: /subagent-toggle [on|off]. Delegation is ${active ? "on" : "off"} (${discoveredAgents.length} agents).`,
           "info",
         );
         return;
@@ -857,7 +857,7 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify(
         active
           ? `Subagent delegation is already on (${discoveredAgents.length} agents: ${names}).`
-          : `Subagent delegation on (${discoveredAgents.length} agents: ${names}). /subagent off to stop injecting it.`,
+          : `Subagent delegation on (${discoveredAgents.length} agents: ${names}). /subagent-toggle off to stop injecting it.`,
         "info",
       );
     },

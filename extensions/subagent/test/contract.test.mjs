@@ -35,6 +35,35 @@ test("root user catalog contains only routing descriptions, preferences and expl
   ].join("\n"));
 });
 
+test("the catalog keeps the trigger clause instead of the full role prose", () => {
+  const verbose = {
+    ...review,
+    name: "planner",
+    description: "Read-only planning and design. Turns a requirement into a dependency-ordered plan. Use when work spans multiple files, or a decision needs trade-offs before any edit starts.",
+  };
+  assert.equal(
+    formatAvailableSubagentsPrompt([verbose], root),
+    "- **planner**: Use when work spans multiple files, or a decision needs trade-offs before any edit starts.",
+  );
+
+  // No trigger sentence: fall back to the opening sentence.
+  const opening = { ...review, name: "reader", description: "Reads files. Returns every symbol and call path with line evidence." };
+  assert.equal(formatAvailableSubagentsPrompt([opening], root), "- **reader**: Reads files.");
+
+  // A long first sentence is capped at a word boundary.
+  const capped = { ...review, name: "reader", description: `Reads ${"very long words ".repeat(20)}end.` };
+  const cappedLine = formatAvailableSubagentsPrompt([capped], root);
+  assert.ok(cappedLine.length <= "- **reader**: ".length + 160, cappedLine);
+  assert.match(cappedLine, /…$/);
+
+  // Hints stay, but a long one is capped so one agent cannot dominate the catalog.
+  const hinted = { ...review, name: "hinted", sessionHint: `Prefer a named session. ${"Keep reusing the same handle. ".repeat(10)}` };
+  const hintLine = formatAvailableSubagentsPrompt([hinted], root).split("\n")[1];
+  assert.match(hintLine, /^ {2}Session hint: Prefer a named session\. /);
+  assert.ok(hintLine.length <= "  Session hint: ".length + 120, hintLine);
+  assert.match(hintLine, /…$/);
+});
+
 test("source tags and override notes describe only sources visible in the catalog", () => {
   const project = { ...review, source: "project" };
   const local = { ...project, name: "helper", localOwner: { name: "review" } };

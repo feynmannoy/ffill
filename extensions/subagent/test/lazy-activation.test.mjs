@@ -93,13 +93,14 @@ function workspace(t) {
 
 const sections = () => ({ other: "Keep me" });
 
-test("the subagent tool is registered inactive and injects no catalog until /subagent", async (t) => {
+test("the subagent tool is registered inactive and injects no catalog until /subagent-toggle", async (t) => {
   const dir = workspace(t);
   const harness = createHarness();
   const ctx = createContext(dir);
   await harness.handlers.get("session_start")[0]({}, ctx);
 
   assert.equal(harness.tools.get("subagent").defaultActive, false);
+  assert.deepEqual([...harness.commands.keys()].sort(), ["subagent-toggle", "subagents"]);
   assert.deepEqual(harness.activeTools, []);
 
   // 未激活：既不声明工具，也不给系统提示加目录。
@@ -110,7 +111,7 @@ test("the subagent tool is registered inactive and injects no catalog until /sub
   assert.equal(event.systemPrompt, "base");
 
   // /subagent 打开：工具进入活动集，下一轮注入目录。
-  await harness.commands.get("subagent").handler("", ctx);
+  await harness.commands.get("subagent-toggle").handler("", ctx);
   assert.deepEqual(harness.activeTools, ["subagent"]);
   const on = sections();
   assert.equal(
@@ -121,13 +122,13 @@ test("the subagent tool is registered inactive and injects no catalog until /sub
   assert.match(ctx.ui.messages.at(-1).message, /Subagent delegation on \(1 agents: worker\)/);
 });
 
-test("/subagent off removes the tool and stops injecting the catalog", async (t) => {
+test("/subagent-toggle off removes the tool and stops injecting the catalog", async (t) => {
   const dir = workspace(t);
   const harness = createHarness(["read", "subagent"]);
   const ctx = createContext(dir);
   await harness.handlers.get("session_start")[0]({}, ctx);
 
-  await harness.commands.get("subagent").handler(" off ", ctx);
+  await harness.commands.get("subagent-toggle").handler(" off ", ctx);
   assert.deepEqual(harness.activeTools, ["read"]);
   assert.match(ctx.ui.messages.at(-1).message, /delegation off/i);
 
@@ -138,23 +139,23 @@ test("/subagent off removes the tool and stops injecting the catalog", async (t)
   );
   assert.deepEqual(off, { other: "Keep me" });
 
-  await harness.commands.get("subagent").handler("off", ctx);
+  await harness.commands.get("subagent-toggle").handler("off", ctx);
   assert.match(ctx.ui.messages.at(-1).message, /already off/);
 });
 
-test("other /subagent arguments report state without touching the tool set", async (t) => {
+test("other /subagent-toggle arguments report state without touching the tool set", async (t) => {
   const dir = workspace(t);
   const harness = createHarness(["bash"]);
   const ctx = createContext(dir);
   for (const handler of harness.handlers.get("session_start")) await handler({}, ctx);
 
-  await harness.commands.get("subagent").handler("bogus", ctx);
+  await harness.commands.get("subagent-toggle").handler("bogus", ctx);
   assert.deepEqual(harness.activeTools, ["bash"]);
-  assert.match(ctx.ui.messages.at(-1).message, /Usage: \/subagent \[on\|off\]\. Delegation is off \(1 agents\)\./);
+  assert.match(ctx.ui.messages.at(-1).message, /Usage: \/subagent-toggle \[on\|off\]\. Delegation is off \(1 agents\)\./);
 
-  await harness.commands.get("subagent").handler("on", ctx);
+  await harness.commands.get("subagent-toggle").handler("on", ctx);
   assert.deepEqual(harness.activeTools, ["bash", "subagent"]);
-  await harness.commands.get("subagent").handler("", ctx);
+  await harness.commands.get("subagent-toggle").handler("", ctx);
   assert.deepEqual(harness.activeTools, ["bash", "subagent"]);
   assert.match(ctx.ui.messages.at(-1).message, /already on \(1 agents: worker\)/);
 });
@@ -166,7 +167,7 @@ test("a disabled deny policy keeps the tool out of the active set", async (t) =>
   const ctx = createContext(dir);
   await harness.handlers.get("session_start")[0]({}, ctx);
 
-  await harness.commands.get("subagent").handler("on", ctx);
+  await harness.commands.get("subagent-toggle").handler("on", ctx);
   assert.deepEqual(harness.activeTools, []);
   assert.match(ctx.ui.messages.at(-1).message, /Invalid PI_SUBAGENT_DENY_AGENTS/);
 });

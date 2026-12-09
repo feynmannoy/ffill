@@ -6,7 +6,7 @@
 | --- | --- |
 | `extensions/guard` | 对部分高风险工具调用要求确认或直接拦截；非交互模式下，需要确认的操作会被拦截。 |
 | [`extensions/web-tools`](extensions/web-tools/README.md) | 搜索公开网页并读取网页内容。 |
-| [`extensions/subagent`](extensions/subagent/README.md) | 把自包含任务交给独立上下文的子代理，角色用 Markdown 文件定义；委派默认不注入上下文，`/subagent` 才开启；状态栏显示运行数，快捷键（默认 Alt+S，可调回 Ctrl+O）打开子代理面板。 |
+| [`extensions/subagent`](extensions/subagent/README.md) | 把自包含任务交给独立上下文的子代理，角色用 Markdown 文件定义；委派默认不注入上下文，`/subagent-toggle` 才开启；状态栏显示运行数，快捷键（默认 Alt+S，可调回 Ctrl+O）打开子代理面板。 |
 | [`extensions/ui`](extensions/ui/README.md) | 优化启动资源、终端状态栏、输入提示符和工具调用的显示。 |
 
 ## 兼容性与边界
@@ -43,7 +43,7 @@ pi install /absolute/path/to/ffill
 
 ## 测试
 
-`npm test` 运行 Guard、UI、联网扩展、Subagent 展示层（`extensions/subagent/ui`）以及 Subagent 的按需激活契约（`extensions/subagent/test/lazy-activation.test.mjs`）；它不会安装依赖。Subagent 上游的集成测试需要独立 clone 才能跑（见该目录 README），未并入这里。当前使用 Node.js 26 验证。需要支持 `module.registerHooks()` 和 TypeScript 类型擦除的 Node.js，以及已安装的 Pi 宿主依赖。测试默认查找 `~/.pi/agent/install` 下的当前版本；其他安装布局可用 `PI_TEST_HOST_NODE_MODULES` 指定 Pi 的 `node_modules`。Web Tools 的本地 TLS 测试还需要支持 `req -addext` 的 `openssl` 命令。
+`npm test` 运行 Guard、UI、联网扩展、Subagent 展示层（`extensions/subagent/ui`）以及 Subagent 的按需激活契约（`extensions/subagent/test/lazy-activation.test.mjs`）与清单精简规则（`extensions/subagent/test/contract.test.mjs`）；它不会安装依赖。Subagent 上游的集成测试需要独立 clone 才能跑（见该目录 README），未并入这里。当前使用 Node.js 26 验证。需要支持 `module.registerHooks()` 和 TypeScript 类型擦除的 Node.js，以及已安装的 Pi 宿主依赖。测试默认查找 `~/.pi/agent/install` 下的当前版本；其他安装布局可用 `PI_TEST_HOST_NODE_MODULES` 指定 Pi 的 `node_modules`。Web Tools 的本地 TLS 测试还需要支持 `req -addext` 的 `openssl` 命令。
 
 ## 许可证
 

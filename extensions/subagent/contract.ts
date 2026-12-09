@@ -16,6 +16,26 @@ export interface DelegationGuardSummary {
 
 export const CALLS_SCHEMA_DESCRIPTION = "Subagent calls to run in parallel.";
 
+// The catalog is the only routing signal the parent gets per agent, and it is
+// sent on every request. Keep the trigger clause instead of the full role
+// description: `Use when ...` reads like a skill description and costs a
+// fraction of the prose. Full role definitions stay in the agent files.
+const TRIGGER_SENTENCE = /^(?:use|prefer)\b/i;
+const DESCRIPTION_LIMIT = 160;
+const HINT_LIMIT = 120;
+
+function capText(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const cut = text.lastIndexOf(" ", limit - 1);
+  return `${text.slice(0, cut > limit / 3 ? cut : limit - 1).trimEnd()}…`;
+}
+
+function routingDescription(description: string): string {
+  const sentences = description.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  const triggers = sentences.filter((sentence) => TRIGGER_SENTENCE.test(sentence));
+  return capText(triggers.length > 0 ? triggers.join(" ") : (sentences[0] ?? ""), DESCRIPTION_LIMIT);
+}
+
 export const CALL_FIELDS = {
   agent: "Exact name from the available subagent catalog.",
   prompt: "Task and context for the subagent.",
@@ -35,8 +55,8 @@ export function formatSubagentUsageErrorExample(): string {
 export function formatAgentForPrompt(agent: AgentConfig): string {
   const source = agent.localOwner ? ` (local to ${agent.localOwner.name})` : agent.source === "project" ? " (project)" : "";
   const preference = agent.sessionPreference ? ` (${agent.sessionPreference})` : "";
-  const hint = agent.sessionHint ? `\n  Session hint: ${agent.sessionHint.replace(/\s+/g, " ").trim()}` : "";
-  return `- **${agent.name}**${source}${preference}: ${agent.description}${hint}`;
+  const hint = agent.sessionHint ? `\n  Session hint: ${capText(agent.sessionHint.replace(/\s+/g, " ").trim(), HINT_LIMIT)}` : "";
+  return `- **${agent.name}**${source}${preference}: ${routingDescription(agent.description)}${hint}`;
 }
 
 export function formatAvailableSubagentsPrompt(
