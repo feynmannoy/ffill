@@ -103,6 +103,7 @@ test("组件：↑↓ 换选中、enter 切展开、esc 关闭", () => {
 		keybindings: { matches: () => false },
 		done: () => done.push(undefined),
 		runs,
+		closeKey: "alt+s",
 	});
 	runs.begin([{ agent: "explore", prompt: "a" }, { agent: "reviewer", prompt: "b" }]);
 	const text = (): string => panel.render(80).map(stripVTControlCharacters).join("\n");
@@ -118,4 +119,42 @@ test("组件：↑↓ 换选中、enter 切展开、esc 关闭", () => {
 	assert.equal(done.length, 1);
 	assert.ok(renders > 0);
 	panel.dispose();
+});
+
+test("面板打开时再按同一个键（Alt+S）也能关闭，Esc 仍然有效", () => {
+	const runs = new SubagentRuns();
+	runs.begin([{ agent: "explore", prompt: "a" }]);
+	const make = (closeKey?: string) => {
+		const done: void[] = [];
+		const panel = new SubagentPanel({
+			tui: { terminal: { rows: 30 }, requestRender() {} },
+			theme: theme as never,
+			keybindings: { matches: () => false },
+			done: () => done.push(undefined),
+			runs,
+			closeKey,
+		});
+		return { panel, done };
+	};
+
+	const toggle = make("alt+s");
+	toggle.panel.handleInput("\u001bs");
+	assert.equal(toggle.done.length, 1, "Alt+S 应该关掉面板");
+	toggle.panel.dispose();
+
+	const kitty = make("alt+s");
+	kitty.panel.handleInput("\u001b[115;3u");
+	assert.equal(kitty.done.length, 1, "Kitty 协议的 Alt+S 也要能关");
+	kitty.panel.dispose();
+
+	const esc = make("alt+s");
+	esc.panel.handleInput("\u001b");
+	assert.equal(esc.done.length, 1, "Esc 仍然关闭");
+	esc.panel.dispose();
+
+	// 面板没有打开键信息时，普通字符不能误关。
+	const plain = make(undefined);
+	plain.panel.handleInput("s");
+	assert.equal(plain.done.length, 0);
+	plain.panel.dispose();
 });

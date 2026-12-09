@@ -6,7 +6,7 @@
  */
 
 import type { Component } from "@earendil-works/pi-tui";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { renderResult } from "../render.ts";
 import { type RunView, type SubagentRuns, formatDuration, spinnerFrame, statusGlyph } from "./live.ts";
@@ -128,6 +128,8 @@ interface PanelOptions {
 	keybindings: { matches(data: string, id: string): boolean };
 	done: (value?: void) => void;
 	runs: SubagentRuns;
+	/** 打开面板的那个键；再按一次关闭（和 Esc 同效）。 */
+	closeKey?: string;
 }
 
 export class SubagentPanel implements Component {
@@ -147,6 +149,17 @@ export class SubagentPanel implements Component {
 			this.#refresh();
 		});
 		this.#syncTimer();
+	}
+
+	/** 同一个键开关：面板打开后 Alt+S 走这里，而不是编辑器上的扩展快捷键。 */
+	#matchesCloseKey(data: string): boolean {
+		const key = this.options.closeKey;
+		if (!key) return false;
+		try {
+			return matchesKey(data, key as Parameters<typeof matchesKey>[1]);
+		} catch {
+			return false;
+		}
 	}
 
 	#spinner(): string {
@@ -230,7 +243,7 @@ export class SubagentPanel implements Component {
 		const isConfirm = data === "\r" || data === "\n" || kb.matches(data, "tui.select.confirm");
 		const isCancel = data === "q" || data === "Q" || data === "\u001b" || kb.matches(data, "tui.select.cancel");
 
-		if (isCancel) {
+		if (isCancel || this.#matchesCloseKey(data)) {
 			this.options.done();
 			return;
 		}
@@ -251,7 +264,11 @@ export class SubagentPanel implements Component {
 	}
 }
 
-export async function openSubagentPanel(ctx: ExtensionContext, runs: SubagentRuns): Promise<void> {
+export async function openSubagentPanel(
+	ctx: ExtensionContext,
+	runs: SubagentRuns,
+	closeKey?: string,
+): Promise<void> {
 	if (ctx.mode !== "tui") {
 		const lines = runs.list().map((run) => `${run.number}. ${run.agent} [${run.status}]`);
 		ctx.ui.notify(lines.length > 0 ? lines.join("\n") : "No subagent runs in this session yet.", "info");
@@ -262,7 +279,7 @@ export async function openSubagentPanel(ctx: ExtensionContext, runs: SubagentRun
 		return;
 	}
 	await ctx.ui.custom<void>(
-		(tui, theme, keybindings, done) => new SubagentPanel({ tui, theme, keybindings, done, runs }),
+		(tui, theme, keybindings, done) => new SubagentPanel({ tui, theme, keybindings, done, runs, closeKey }),
 		{ overlay: true, overlayOptions: { anchor: "center", width: "92%", maxHeight: "80%", margin: 1 } },
 	);
 }

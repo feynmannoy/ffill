@@ -780,14 +780,14 @@ export default function (pi: ExtensionAPI) {
   pi.registerShortcut(panelKey.key as Parameters<ExtensionAPI["registerShortcut"]>[0], {
     description: "Open the subagent panel",
     handler: async (ctx) => {
-      await openSubagentPanel(ctx, runs);
+      await openSubagentPanel(ctx, runs, panelKey.key);
     },
   });
 
   pi.registerCommand("subagents", {
     description: "Browse subagent runs in this session",
     handler: async (_args, ctx) => {
-      await openSubagentPanel(ctx, runs);
+      await openSubagentPanel(ctx, runs, panelKey.key);
     },
   });
 

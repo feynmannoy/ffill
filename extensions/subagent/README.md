@@ -36,7 +36,7 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 ### 面板与快捷键
 
 - 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套圆角框，但边框用灰绿色（`#7AAA96`）：框头 `subagent explore, reviewer · Alt+S`，折叠只留一行结果摘要。没装 ui 时退回自带的两行：`▸ subagent · explore` / `✓ subagent 1/1 · ↑2.4k ↓600 · Alt+S panel`。
-- 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开，`esc/q` 关闭。
+- 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开；再按一次打开键（默认 `Alt+S`）或 `esc`/`q` 关闭。
 - 面板里的文字全部是英文（`subagents · 1/2 done`、`↑↓ select · enter expand · esc close`），状态栏段也是（`⠋ 1/2 sub`）。
 - 也可以用 `/subagents` 命令打开（非 TUI 模式下退化为一条 text 通知）。
 - 面板只为**本次会话**的记录服务，关掉 pi 就没了；命名会话（`session:`）的子会话仍在磁盘上，可用 `pi -r` 打开。
@@ -45,7 +45,7 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 
 `ctrl+o` 是 Pi 的保留键：`app.tools.expand` 会直接拦掉扩展注册（启动时报 `conflicts with built-in shortcut`），`app.tree.filter.cycleForward` 也会刷一条警告。所以这里**压根不去试 `ctrl+o`**，直接从 `alt+s` 开始挑第一个没被用户 `keybindings.json` 占用的键：`alt+s → alt+p → ctrl+alt+s → f9`。
 
-实际用的键会印在两处：主会话结果行（`Alt+S panel`）和框头（`subagent explore, reviewer · Alt+S`）。启动时不再弹任何提示。想换键，改 `~/.pi/agent/keybindings.json` 里对应的绑定即可（例如把 `alt+s` 绑给别的动作，扩展会自动退到 `alt+p`）。
+实际用的键会印在两处：主会话结果行（`Alt+S panel`）和框头（`subagent explore, reviewer · Alt+S`）。它是开关：面板打开时再按一次就关。启动时不再弹任何提示。想换键，改 `~/.pi/agent/keybindings.json` 里对应的绑定即可（例如把 `alt+s` 绑给别的动作，扩展会自动退到 `alt+p`）。
 
 ### 与 ffill/ui 的关系
 
