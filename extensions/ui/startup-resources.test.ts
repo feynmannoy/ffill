@@ -296,6 +296,50 @@ test("the expand hint stays pinned through a toggle on the fullscreen welcome pa
 	assert.ok(hintIndex() < 28);
 });
 
+test("model and thinking notices keep the hint pinned on the welcome page", (t) => {
+	const originalKeybindings = getKeybindings();
+	setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand resources" } }));
+	t.after(() => setKeybindings(originalKeybindings));
+	const { root, panel, section, warning, chat } = fixture();
+	const tui = Object.assign(root, { mode: "fullscreen" as "fullscreen" | "regular", terminal: { rows: 36 } });
+	panel.addChild(section);
+	panel.addChild(warning);
+	attachStartupResources(tui, theme);
+	const hintIndex = () => root.render(120).findIndex((line) => line.includes("full resources and shortcuts"));
+	const pinned = hintIndex();
+	assert.match(plain(root.render(120)[pinned]), /^ctrl\+o ·/);
+	// Pi 1.8 mounts the six dock components after the document.
+	for (const rows of [0, 1, 2, 3, 0, 0]) root.addChild(new Spacer(rows));
+	const beforeNotice = hintIndex();
+	class ThemedText {
+		text: string;
+		constructor(text: string) { this.text = text; }
+		render() { return [` ${this.text}`]; }
+		invalidate() {}
+	}
+	chat.addChild(new Spacer(1));
+	chat.addChild(new ThemedText("Model: deepseek-flash"));
+	assert.equal(hintIndex(), beforeNotice);
+	assert.equal(plain(root.render(120)[beforeNotice + 1]), "");
+	assert.match(plain(root.render(120)[beforeNotice + 2]), /Model: deepseek-flash/);
+	// A notice taller than the reserved slack shrinks the resources instead of
+	// pushing the hint past the viewport.
+	chat.clear();
+	chat.addChild(new Spacer(1));
+	chat.addChild(new ThemedText("Thinking level: high"));
+	chat.addChild(new Spacer(1));
+	chat.addChild(new ThemedText("Model: deepseek-flash"));
+	const tall = root.render(120).map(plain);
+	assert.ok(tall.length <= 36, `rendered ${tall.length} rows into a 36-row terminal`);
+	assert.match(tall[hintIndex()], /^ctrl\+o ·/);
+	assert.ok(hintIndex() < beforeNotice, "a tall notice must shrink the resources, not push the hint");
+	assert.ok(tall.findIndex((line) => /Thinking level: high/.test(line)) > hintIndex());
+	assert.ok(tall.findIndex((line) => /Model: deepseek-flash/.test(line)) > hintIndex());
+	// Real conversation output is not a notice.
+	chat.addChild({ render: () => ["A chat message"], invalidate() {} });
+	assert.ok(hintIndex() < beforeNotice);
+});
+
 test("bridge leaves unfamiliar resource layouts alone", () => {
 	const { root, panel, section } = fixture();
 	section.build = () => "[Extensions]\nresource rows changed";
