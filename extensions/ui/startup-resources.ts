@@ -83,6 +83,17 @@ function bulletList(items: readonly string[], width: number, theme: StartupTheme
 	return single;
 }
 
+// Package entries stack under their name so a group reads top-down instead of
+// turning into one long wrapped run. Hanging indent keeps wrapped entries
+// aligned past the dash.
+function entryList(items: readonly string[], width: number, theme: StartupTheme): string[] {
+	const inset = width >= 12 ? "    " : "";
+	const listWidth = Math.max(1, width - inset.length);
+	const marker = listWidth >= 4 ? "– " : "";
+	return items.flatMap((item) => wrapTextWithAnsi(item, Math.max(1, listWidth - marker.length))
+		.map((line, i) => inset + theme.fg("muted", (i ? " ".repeat(marker.length) : marker) + line)));
+}
+
 function isSourcePath(item: string): boolean {
 	return /^(?:[A-Za-z]:)?[\\/]|^(?:~|\.\.?)\//.test(item);
 }
@@ -113,16 +124,38 @@ function extensions(items: readonly string[], width: number, theme: StartupTheme
 		if (label.entry) labels.push(label.entry);
 		packages.set(label.name, labels);
 	}
+	// Packages with entries stack: one bullet for the name, then one dashed row
+	// per entry, never rejoined by the multi-column packing. Bare packages keep
+	// packing into columns so wide terminals stay dense.
+	const packageRows = (limit: number) => {
+		const rows: string[] = [];
+		let bare: string[] = [];
+		const flush = () => {
+			if (!bare.length) return;
+			rows.push(...bulletList(bare, width, theme, limit));
+			bare = [];
+		};
+		for (const [name, entries] of packages) {
+			if (!entries.length) {
+				bare.push(name);
+				continue;
+			}
+			flush();
+			rows.push(...bulletList([name], width, theme, 0), ...entryList(entries, width, theme));
+		}
+		flush();
+		return rows;
+	};
 	const groups = [
-		{ title: "Local", items: local },
-		{ title: "Packages", items: Array.from(packages, ([name, labels]) => labels.length ? `${name}: ${labels.join(" · ")}` : name) },
-		{ title: "Source paths", items: paths },
-	].filter((group) => group.items.length);
-	const minimum = groups.map(({ items }) => bulletList(items, width, theme, 0));
+		{ title: "Local", count: local.length, rows: (limit: number) => bulletList(local, width, theme, limit) },
+		{ title: "Packages", count: packages.size, rows: packageRows },
+		{ title: "Source paths", count: paths.length, rows: (limit: number) => bulletList(paths, width, theme, limit) },
+	].filter((group) => group.count > 0);
+	const minimum = groups.map((group) => group.rows(0));
 	const headings = width >= 14 ? Math.max(0, groups.length * 2 - 1) : 0;
 	let spare = Math.max(0, rowLimit - headings - minimum.reduce((sum, rows) => sum + rows.length, 0));
-	return groups.flatMap(({ title, items }, i) => {
-		const rows = spare ? bulletList(items, width, theme, minimum[i].length + spare) : minimum[i];
+	return groups.flatMap(({ title, rows: renderRows }, i) => {
+		const rows = spare ? renderRows(minimum[i].length + spare) : minimum[i];
 		spare -= rows.length - minimum[i].length;
 		return [
 			...(i && width >= 14 ? [""] : []),

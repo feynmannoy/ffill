@@ -26,7 +26,9 @@ test("startup layout stacks, splits resources, then puts the mark in its own col
 	assert.match(wide[1], /⣇⣿⠘⣿/);
 	assert.equal(wide.filter((line) => /[\u2800-\u28ff]/.test(line)).length, 14);
 	assert.ok(wide.some((line) => /v\d+\.\d+\.\d+/.test(line)));
-	assert.ok(wide.some((line) => /owner\/package: guard · ui/.test(line)));
+	assert.ok(wide.some((line) => /• owner\/package\s*$/.test(line)));
+	assert.ok(wide.some((line) => /– guard/.test(line)));
+	assert.ok(wide.some((line) => /– ui/.test(line)));
 	for (let width = 1; width <= 180; width++) {
 		for (const line of renderStartupResources(width, data, theme, "ctrl+o · full resources and shortcuts")) {
 			assert.ok(visibleWidth(line) <= width, `overflow at ${width}: ${plain(line)}`);
@@ -138,11 +140,12 @@ test("startup uses the available rows and counts hidden entries without clipping
 	}
 });
 
-test("folding extensions counts grouped packages as one display item, but reports raw hidden entries", () => {
+test("folding extensions keeps a package's entries stacked and reports raw hidden entries", () => {
 	const grouped = Array.from({ length: 18 }, (_, i) => `owner/package:x${String(i + 1).padStart(2, "0")}`);
 	const local = Array.from({ length: 95 }, (_, i) => `local-long-extension-${i}`);
-	const text = renderStartupResources(80, { Extensions: [...grouped, ...local] }, theme, undefined, 22).map(plain).join("\n");
-	assert.match(text, /owner\/package: x01/);
+	const text = renderStartupResources(80, { Extensions: [...grouped, ...local] }, theme, undefined, 30).map(plain).join("\n");
+	assert.match(text, /owner\/package\s*$/m);
+	assert.match(text, /– x01/);
 	assert.match(text, /\bx18\b/);
 	assert.equal([...text.matchAll(/\bx\d{2}\b/g)].length, grouped.length);
 	const shownLocals = [...text.matchAll(/\blocal-long-extension-\d+\b/g)].length;
@@ -165,7 +168,9 @@ test("a 115×30 startup can show both complete lists and the original-size portr
 	assert.ok(art.every((line) => visibleWidth(line) === 30));
 	assert.match(art[0], /^⣇⣿⠘⣿/);
 	assert.match(text, /skill-creator/);
-	assert.match(text, /feynmannoy\/ffill: guard · ui/);
+	assert.match(text, /• feynmannoy\/ffill\s*$/m);
+	assert.match(text, /– guard/);
+	assert.match(text, /– ui/);
 	assert.match(text, /web-tools/);
 	assert.doesNotMatch(text, /… \+\d+ more/);
 });
@@ -237,7 +242,8 @@ test("bridge waits for native resources, keeps warnings, and restores the native
 	panel.addChild(new Spacer(1));
 	panel.addChild(warning);
 	const composed = root.render(96).map(plain).join("\n");
-	assert.match(composed, /owner\/package: guard · ui/);
+	assert.match(composed, /owner\/package\s*$/m);
+	assert.match(composed, /– guard[\s\S]*– ui/);
 	assert.match(composed, /keep this warning/);
 	assert.doesNotMatch(composed, /native startup shortcuts|owner\/package:guard/);
 	header.state.expanded = true;
