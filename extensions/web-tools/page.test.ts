@@ -14,7 +14,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import tls from "node:tls";
 import { gzipSync } from "node:zlib";
-import { fetchPage, htmlText, isPublicIp, pageUrl, selectPublicAddress } from "./page.ts";
+import { fetchPage, htmlText, isPublicIp, pageUrl, selectPublicAddresses } from "./page.ts";
 
 test("a fetch rejects on cancellation without waiting for system DNS", async (t) => {
   const { promise, resolve } = Promise.withResolvers<dns.LookupAddress[]>();
@@ -46,15 +46,124 @@ test("Fake-IP DNS fallback requires an approved hostname or explicit opt-in", as
   try {
     await assert.rejects(fetchPage("https://site.com"), /Blocked/);
     assert.equal(request.mock.callCount(), 0);
-    await assert.rejects(fetchPage("https://github.com"), attemptedDoH);
+    await assert.rejects(fetchPage("https://github.com"), { message: /github\.com: DNS:/, cause: attemptedDoH });
     process.env[key] = "1";
-    await assert.rejects(fetchPage("https://site.com"), attemptedDoH);
+    await assert.rejects(fetchPage("https://site.com"), { message: /site\.com: DNS:/, cause: attemptedDoH });
   } finally {
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
     request.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+const publicV4 = { address: "140.82.112.4", family: 4 };
+const otherV4 = { address: "140.82.112.5", family: 4 };
+const publicV6 = { address: "2606:4700::1111", family: 6 };
+
+function mockPinnedRequests(t: TestContext, run: (request: EventEmitter, signal: AbortSignal, reply: (response: unknown) => void) => void) {
+  const attempted: string[] = [];
+  const mock = t.mock.method(https, "request", (_url: URL, options: https.RequestOptions, reply: (response: unknown) => void) => {
+    const outgoing = new EventEmitter();
+    return Object.assign(outgoing, { end() {
+      options.lookup!("site.com", {}, (_error, address) => attempted.push(address as string));
+      run(outgoing, options.signal!, reply);
+    } });
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return attempted;
+}
+
+function stubResponse(statusCode: number, chunks: Iterable<Buffer> | AsyncIterable<Buffer> = [Buffer.from("guide")]) {
+  return Object.assign(Readable.from(chunks), { statusCode, headers: { "content-type": "text/plain" } });
+}
+
+function connectionError(code: string) {
+  return Object.assign(new Error(code), { code });
+}
+
+test("a transient target connection error uses at most one other checked address", async (t) => {
+  t.mock.method(dns, "lookup", async () => [publicV4, otherV4, publicV6]);
+  let calls = 0;
+  let failBoth = false;
+  const attempted = mockPinnedRequests(t, (outgoing, _signal, reply) => {
+    if (++calls === 1 || failBoth) outgoing.emit("error", connectionError("ECONNRESET"));
+    else reply(stubResponse(200));
+  });
+  assert.equal((await fetchPage("https://site.com")).text, "guide");
+  assert.deepEqual(attempted, [publicV4.address, publicV6.address]);
+  failBoth = true;
+  await assert.rejects(fetchPage("https://site.com"), { code: "ECONNRESET", message: /TCP connect/ });
+  assert.deepEqual(attempted.slice(2), [publicV4.address, publicV6.address]);
+});
+
+test("target headers deadline advances to the alternate, but received headers stop that timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(dns, "lookup", async () => [publicV4, otherV4]);
+  const firstStarted = Promise.withResolvers<void>();
+  const bodyStarted = Promise.withResolvers<AbortSignal>();
+  const finishBody = Promise.withResolvers<void>();
+  let calls = 0;
+  let holdBody = false;
+  const attempted = mockPinnedRequests(t, (outgoing, signal, reply) => {
+    const socket = new EventEmitter();
+    outgoing.emit("socket", socket);
+    socket.emit("connect");
+    socket.emit("secureConnect");
+    signal.addEventListener("abort", () => outgoing.emit("error", connectionError("ABORT_ERR")), { once: true });
+    if (holdBody) {
+      reply(stubResponse(200, (async function* () {
+        bodyStarted.resolve(signal);
+        await finishBody.promise;
+        yield Buffer.from("guide");
+      })()));
+    } else if (++calls === 1) firstStarted.resolve();
+    else reply(stubResponse(200));
+  });
+  const pending = fetchPage("https://site.com");
+  await firstStarted.promise;
+  t.mock.timers.tick(4_000);
+  assert.equal((await pending).text, "guide");
+  assert.deepEqual(attempted, [publicV4.address, otherV4.address]);
+
+  holdBody = true;
+  const body = fetchPage("https://site.com");
+  const activeSignal = await bodyStarted.promise;
+  t.mock.timers.tick(4_000);
+  assert.equal(activeSignal.aborted, false);
+  finishBody.resolve();
+  assert.equal((await body).text, "guide");
+  assert.deepEqual(attempted.slice(2), [publicV4.address]);
+});
+
+test("HTTP errors, certificate failures, interrupted bodies, and caller abort do not use the alternate", async (t) => {
+  t.mock.method(dns, "lookup", async () => [publicV4, otherV4]);
+  const controller = new AbortController();
+  const reason = new Error("Cancelled by caller");
+  let calls = 0;
+  const attempted = mockPinnedRequests(t, (outgoing, _signal, reply) => {
+    if (++calls === 1) reply(stubResponse(404));
+    else if (calls === 2) {
+      const socket = new EventEmitter();
+      outgoing.emit("socket", socket);
+      socket.emit("connect");
+      outgoing.emit("error", connectionError("ERR_TLS_CERT_ALTNAME_INVALID"));
+    } else if (calls === 3) {
+      reply(stubResponse(200, (async function* () { throw connectionError("ECONNRESET"); })()));
+    } else {
+      controller.abort(reason);
+      outgoing.emit("error", connectionError("ABORT_ERR"));
+    }
+  });
+  await assert.rejects(fetchPage("https://site.com"), /HTTP 404/);
+  await assert.rejects(fetchPage("https://site.com"), { code: "ERR_TLS_CERT_ALTNAME_INVALID", message: /TLS handshake/ });
+  await assert.rejects(fetchPage("https://site.com"), { code: "ECONNRESET", message: /response body/ });
+  await assert.rejects(fetchPage("https://site.com", { signal: controller.signal }), (error) => error === reason);
+  assert.deepEqual(attempted, Array(4).fill(publicV4.address));
 });
 
 async function listenLocally(t: TestContext, server: ReturnType<typeof createServer> | https.Server): Promise<number> {
@@ -69,18 +178,18 @@ async function listenLocally(t: TestContext, server: ReturnType<typeof createSer
 }
 
 test("configured proxy receives the checked public IP, not the original hostname", async (t) => {
-  t.mock.method(dns, "lookup", async () => [{ address: "140.82.112.4", family: 4 }]);
-  let authority: string | undefined;
+  t.mock.method(dns, "lookup", async () => [publicV4, otherV4]);
+  const authorities: (string | undefined)[] = [];
   const proxy = createServer().on("connect", (request, socket) => {
-    authority = request.url;
+    authorities.push(request.url);
     socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
   });
   const port = await listenLocally(t, proxy);
   await assert.rejects(fetchPage("https://site.com", {
     proxy: `http://127.0.0.1:${port}`,
     signal: AbortSignal.timeout(500),
-  }), /Proxy CONNECT returned HTTP 502/);
-  assert.equal(authority, "140.82.112.4:443");
+  }), /proxy CONNECT: Proxy CONNECT returned HTTP 502/);
+  assert.deepEqual(authorities, ["140.82.112.4:443"]);
 });
 
 test("a proxy tunnel reads HTTPS, checks the redirect IP, and rejects the wrong TLS hostname", async (t) => {
@@ -325,10 +434,10 @@ test("private, special, mapped, and Fake-IP addresses are never connection targe
   }
   assert.equal(isPublicIp("140.82.112.4"), true);
   assert.equal(isPublicIp("2606:4700::1111"), true);
-  const publicIp = { address: "140.82.112.4", family: 4 };
-  assert.throws(() => selectPublicAddress("site.com", [publicIp, { address: "127.0.0.1", family: 4 }]), /Blocked/);
-  assert.throws(() => selectPublicAddress("site.com", [{ address: "198.18.0.91", family: 4 }]), /Blocked/);
-  assert.deepEqual(selectPublicAddress("site.com", [publicIp]), publicIp);
+  assert.throws(() => selectPublicAddresses("site.com", [publicV4, { address: "127.0.0.1", family: 4 }]), /Blocked/);
+  assert.throws(() => selectPublicAddresses("site.com", [{ address: "198.18.0.91", family: 4 }]), /Blocked/);
+  assert.deepEqual(selectPublicAddresses("site.com", [publicV4, publicV4]), [publicV4]);
+  assert.deepEqual(selectPublicAddresses("site.com", [publicV4, otherV4]), [publicV4, otherV4]);
 });
 
 test("URL validation applies equally to an initial URL or a redirect", () => {

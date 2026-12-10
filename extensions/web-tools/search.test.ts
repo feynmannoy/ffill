@@ -49,14 +49,15 @@ test("web_search uses Keenable and returns compact results", async (t) => {
     assert.equal(new URL(url).pathname, "/v1/search/public");
     assert.equal(new Headers(init.headers).get("X-Keenable-Title"), "Pi Web Tools");
     assert.deepEqual(JSON.parse(String(init.body)), {
-      query: "public terms", max_results: 3, mode: "pro", disable_cards: true, snippet_max_length: 240,
+      query: "public terms", max_results: 5, mode: "pro", disable_cards: true, snippet_max_length: 240,
     });
-    return searchResponse(Array.from({ length: 4 }, (_, i) => ({ url: `https://example.org/${i}`, snippet: "x".repeat(500) })));
+    return searchResponse(Array.from({ length: 6 }, (_, i) => ({ url: `https://example.org/${i}`, snippet: "x".repeat(500) })));
   });
   const result = await searchTool().execute("primary", { query: " public terms " });
   assert.equal(request.mock.callCount(), 1);
   assert.match(result.content[0].text, /^Source: Keenable/);
-  assert.deepEqual(result.structuredContent.results.map(({ snippet }) => snippet.length), [240, 240, 240]);
+  assert.deepEqual(result.structuredContent.results.map(({ url, snippet }) => [url, snippet.length]),
+    Array.from({ length: 5 }, (_, i) => [`https://example.org/${i}`, 240]));
 });
 
 test("web_search uses auth.json unless overridden and ignores .env", async (t) => {

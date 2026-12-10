@@ -7,6 +7,11 @@ import { connect as tlsConnect } from "node:tls";
 import { createGunzip } from "node:zlib";
 
 const MAX_BODY = 2 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 15_000;
+const FIRST_ADDRESS_HEADERS_MS = 4_000;
+const transientConnectionCodes = new Set([
+  "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH", "EPIPE", "ETIMEDOUT",
+]);
 export const MAX_PAGE_CHARS = 30_000;
 const privateRanges = new BlockList();
 for (const [base, bits] of [
@@ -45,6 +50,19 @@ export function pageUrl(input: string, base?: URL): URL {
 
 type Address = { address: string; family: number };
 type Reply = { status: number; location?: string; type: string; body: string };
+type FetchPhase = "DNS" | "proxy CONNECT" | "TCP connect" | "TLS handshake" | "response headers" | "response body";
+type Progress = (phase: FetchPhase) => void;
+
+function errorCode(cause: unknown): string | undefined {
+  return cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
+}
+
+function stageError(host: string, phase: FetchPhase, cause: unknown) {
+  const detail = cause instanceof Error && cause.name === "TimeoutError"
+    ? `total deadline exceeded (${FETCH_TIMEOUT_MS / 1000} seconds)`
+    : cause instanceof Error ? cause.message : "unknown error";
+  return Object.assign(new Error(`${host}: ${phase}: ${detail}`, { cause }), { code: errorCode(cause) });
+}
 
 function openTunnel(proxy: URL, ip: Address, signal: AbortSignal): Promise<Socket> {
   const authority = ip.family === 6 ? `[${ip.address}]:443` : `${ip.address}:443`;
@@ -83,7 +101,11 @@ async function readUtf8(source: AsyncIterable<Buffer>, maxBytes: number, message
 }
 
 // Both routes connect to the checked IP, with TLS verification for the original host.
-async function get(url: URL, ip: Address, signal: AbortSignal, proxy?: URL, maxBytes = MAX_BODY, accept = "text/html, text/plain, text/markdown, application/json"): Promise<Reply> {
+async function get(url: URL, ip: Address, signal: AbortSignal, {
+  proxy, maxBytes = MAX_BODY, accept = "text/html, text/plain, text/markdown, application/json", progress,
+}: { proxy?: URL; maxBytes?: number; accept?: string; progress?: Progress } = {}): Promise<Reply> {
+  signal.throwIfAborted();
+  if (proxy) progress?.("proxy CONNECT");
   const tunnel = proxy ? await openTunnel(proxy, ip, signal) : undefined;
   let agent: Agent | false = false;
   if (tunnel) {
@@ -94,6 +116,7 @@ async function get(url: URL, ip: Address, signal: AbortSignal, proxy?: URL, maxB
     agent = new Agent();
     agent.createConnection = () => tlsConnect({ socket: tunnel, servername: url.hostname, rejectUnauthorized: true });
   }
+  progress?.(tunnel ? "TLS handshake" : "TCP connect");
   return new Promise<Reply>((resolve, reject) => {
     const req = request(url, {
       agent,
@@ -104,6 +127,7 @@ async function get(url: URL, ip: Address, signal: AbortSignal, proxy?: URL, maxB
       headers: { accept, "accept-encoding": "identity" },
       signal,
     }, async (res) => {
+      progress?.("response body");
       const status = res.statusCode ?? 0;
       const location = res.headers.location;
       const type = (res.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase();
@@ -137,6 +161,10 @@ async function get(url: URL, ip: Address, signal: AbortSignal, proxy?: URL, maxB
         reject(error);
       }
     });
+    req.on("socket", (socket) => {
+      socket.once("connect", () => progress?.("TLS handshake"));
+      socket.once("secureConnect", () => progress?.("response headers"));
+    });
     req.on("error", reject);
     req.end();
   }).finally(() => {
@@ -148,18 +176,21 @@ async function get(url: URL, ip: Address, signal: AbortSignal, proxy?: URL, maxB
 async function cloudflareA(hostname: string, signal: AbortSignal, proxy?: URL): Promise<Address[]> {
   const url = new URL("https://cloudflare-dns.com/dns-query?type=A");
   url.searchParams.set("name", hostname);
-  const reply = await get(url, { address: "1.1.1.1", family: 4 }, signal, proxy, 32 * 1024, "application/dns-json");
+  const reply = await get(url, { address: "1.1.1.1", family: 4 }, signal, { proxy, maxBytes: 32 * 1024, accept: "application/dns-json" });
   if (reply.status !== 200) throw new Error(`Public DNS returned HTTP ${reply.status}.`);
   const data = JSON.parse(reply.body) as { Status?: number; Answer?: { type: number; data: string }[] };
   if (data.Status !== 0 || !Array.isArray(data.Answer)) throw new Error(`No public DNS answer for ${hostname}.`);
   return data.Answer.filter((record) => record.type === 1).map((record) => ({ address: record.data, family: 4 }));
 }
 
-export function selectPublicAddress(host: string, addresses: Address[]): Address {
+export function selectPublicAddresses(host: string, addresses: Address[]): [Address, Address?] {
   if (!addresses.length || addresses.some(({ address, family }) => isIP(address) !== family || !isPublicIp(address))) {
     throw new Error(`Blocked non-public or missing DNS address for ${host}.`);
   }
-  return addresses.find(({ family }) => family === 4) ?? addresses[0];
+  const first = addresses.find(({ family }) => family === 4) ?? addresses[0];
+  // Prefer a different family, then a distinct address in the same family.
+  const alternate = addresses.find(({ family }) => family !== first.family) ?? addresses.find(({ address }) => address !== first.address);
+  return alternate ? [first, alternate] : [first];
 }
 
 async function lookupWithAbort(host: string, signal: AbortSignal): Promise<Address[]> {
@@ -177,14 +208,47 @@ async function lookupWithAbort(host: string, signal: AbortSignal): Promise<Addre
   }
 }
 
-async function resolvePublic(host: string, signal: AbortSignal, proxy?: URL): Promise<Address> {
-  let addresses = await lookupWithAbort(host, signal);
-  signal.throwIfAborted();
-  const allowDoh = defaultDohHosts.has(host) || process.env.PI_WEB_READER_DOH_ALL_HOSTS === "1";
-  if (allowDoh && addresses.length && addresses.every(({ address, family }) => family === 4 && fakeIp.check(address, "ipv4"))) {
-    addresses = await cloudflareA(host, signal, proxy);
+async function resolvePublic(host: string, signal: AbortSignal, proxy?: URL): Promise<[Address, Address?]> {
+  try {
+    let addresses = await lookupWithAbort(host, signal);
+    signal.throwIfAborted();
+    const allowDoh = defaultDohHosts.has(host) || process.env.PI_WEB_READER_DOH_ALL_HOSTS === "1";
+    if (allowDoh && addresses.length && addresses.every(({ address, family }) => family === 4 && fakeIp.check(address, "ipv4"))) {
+      addresses = await cloudflareA(host, signal, proxy);
+    }
+    return selectPublicAddresses(host, addresses);
+  } catch (error) {
+    throw stageError(host, "DNS", signal.aborted ? signal.reason : error);
   }
-  return selectPublicAddress(host, addresses);
+}
+
+async function getPageResponse(url: URL, signal: AbortSignal, proxy?: URL): Promise<Reply> {
+  const [first, alternate] = await resolvePublic(url.hostname, signal, proxy);
+  let ip = first;
+  for (;;) {
+    const attempt = alternate && ip === first ? new AbortController() : undefined;
+    const requestSignal = attempt ? AbortSignal.any([signal, attempt.signal]) : signal;
+    const state: { phase: FetchPhase; timer?: ReturnType<typeof setTimeout> } = { phase: "TCP connect" };
+    const progress: Progress = (phase) => {
+      if (state.phase === "response body") return;
+      state.phase = phase;
+      if (phase === "response body") clearTimeout(state.timer);
+      else if (attempt && state.timer === undefined && (phase === "TCP connect" || phase === "TLS handshake")) {
+        state.timer = setTimeout(() => attempt.abort(new Error(`first address timed out after ${FIRST_ADDRESS_HEADERS_MS / 1000} seconds`)), FIRST_ADDRESS_HEADERS_MS);
+      }
+    };
+    try {
+      return await get(url, ip, requestSignal, { proxy, progress });
+    } catch (error) {
+      const beforeHeaders = state.phase !== "response body" && state.phase !== "proxy CONNECT";
+      const retryable = attempt && !signal.aborted && beforeHeaders &&
+        (attempt.signal.aborted || transientConnectionCodes.has(errorCode(error) ?? ""));
+      if (!alternate || !retryable) throw stageError(url.hostname, state.phase, requestSignal.aborted ? requestSignal.reason : error);
+      ip = alternate;
+    } finally {
+      clearTimeout(state.timer);
+    }
+  }
 }
 
 const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -425,17 +489,14 @@ export async function fetchPage(input: string, options: { maxChars?: number; sig
   if (proxy && (!["http:", "https:"].includes(proxy.protocol) || proxy.username || proxy.password || proxy.pathname !== "/" || proxy.search || proxy.hash)) {
     throw new Error("Pi httpProxy must be an HTTP(S) proxy URL without credentials or a path.");
   }
-  const timeout = AbortSignal.timeout(15_000);
+  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const maxChars = options.maxChars ?? 12_000;
   if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > MAX_PAGE_CHARS) throw new Error("Invalid output limit.");
   let url = pageUrl(input);
   for (let hop = 0; hop <= 4; hop++) {
-    const response = await (async () => {
-      const ip = await resolvePublic(url.hostname, signal, proxy);
-      return get(url, ip, signal, proxy);
-    })().catch((error: unknown) => {
-      if (timeout.aborted && !options.signal?.aborted) throw new Error(`Timed out reading ${url.hostname} after 15 seconds.`, { cause: error });
+    const response = await getPageResponse(url, signal, proxy).catch((error: unknown) => {
+      options.signal?.throwIfAborted();
       throw error;
     });
     if ([301, 302, 303, 307, 308].includes(response.status) && response.location) {

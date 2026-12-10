@@ -4,7 +4,7 @@ This Pi extension pairs public web discovery with direct page reading. Run `/rel
 
 ## Discover sources: `web_search`
 
-`web_search({ "query": "Node.js AbortSignal timeout documentation" })` returns titles, HTTPS URLs, and snippets of up to 240 characters. It defaults to 3 results (maximum 10). Use `fetch_content` on the relevant originals before relying on snippets.
+`web_search({ "query": "Node.js AbortSignal timeout documentation" })` returns titles, HTTPS URLs, and snippets of up to 240 characters. It defaults to 5 results (maximum 10) in Keenable's order. For comparisons or broader coverage, ask for 8–10 candidates in one search. Search never fetches result URLs: shortlist the 1–2 original sources most likely to answer the question before calling `fetch_content`. Stop when the evidence is sufficient; read more when it is missing, conflicting, or needs independent corroboration. The 1–2 sources are a starting point, not a hard cap.
 
 Search uses Keenable Pro. To use your account quota, add a `"keenable": { "type": "api_key", "key": "your_key" }` entry to Pi's `auth.json` (normally `~/.pi/agent/auth.json`). On each search, the extension reads that entry unless the `KEENABLE_API_KEY` environment variable is set. It does not read `.env` or write credentials. `auth.json` is gitignored but plaintext; keep it private. Without a key, search uses Keenable's free public endpoint and its per-IP limits. HTTP 402 (quota or balance exhausted) and 429 (rate limited) are reported directly; no other provider receives the query.
 
@@ -28,6 +28,8 @@ A fetch caches up to 30,000 characters even if `maxChars` asks for a shorter ini
 The two original URL forms (`{ url }` and `{ url, mode: "readable" }`) remain compatible with `pi-web-access`. The reader uses its own `responseId` follow-up interface, not the upstream follow-up tools. It does not support `urls`, `mode: "raw"`, or `forceClone`.
 
 The tool uses system DNS first. If all answers are Fake-IP addresses (`198.18.0.0/15`), it retries with Cloudflare DNS over HTTPS (IPv4 `A` records only) for `github.com` and `raw.githubusercontent.com` by default. To allow this fallback for other eligible hosts, start Pi with `PI_WEB_READER_DOH_ALL_HOSTS=1`. The resolver receives only the hostname, not the page path or query. The tool never connects to a Fake-IP: it rejects non-public addresses, pins its connection to the checked public IP, verifies TLS, and rechecks every redirect. It does not read proxy environment variables or support per-request DNS/security overrides.
+
+A fetch has a single 15-second network deadline, including DNS, redirects and body reads. At each hop with a second checked public address, the first address gets up to four seconds from starting the target connection to receiving headers. A transient target connection error or expiration of that shorter budget can trigger one attempt at the alternate address, preferring a different IP family. There is no retry after response headers, on certificate validation errors, on proxy failures, or after cancellation. Network errors identify the stage that failed.
 
 The reader handles UTF-8 HTML, text, Markdown, and JSON, with a bounded output. It accepts identity and gzip responses, with a 2 MiB limit on both the received body and the decoded body. HTML extraction skips explicitly hidden elements, closed dialogs, and marked site-search regions; it keeps table-cell separators and preformatted indentation. It does not render JavaScript or CSS, and it does not preserve full HTML link or layout structure.
 
