@@ -140,12 +140,11 @@ test("the tools modifier -tool_search overrides defaultTools without being react
   assert.doesNotMatch(requests[0].prompt ?? "", /tool_search with query "subagent"/);
 });
 
-test("the package exposes /codereview as a real prompt template", async () => {
+test("the package does not expose prompt templates", async () => {
   const cwd = process.env.PI_CODING_AGENT_DIR;
   const packageRoot = fileURLToPath(new URL("../../../", import.meta.url));
   const settingsManager = SettingsManager.inMemory({ packages: [packageRoot] });
   const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager, noExtensions: true });
   await loader.reload();
-  const template = loader.getPrompts().prompts.find((prompt) => prompt.name === "codereview");
-  assert.match(template?.content ?? "", /不修改仓库文件/);
+  assert.deepEqual(loader.getPrompts().prompts, []);
 });

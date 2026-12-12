@@ -9,18 +9,6 @@
 | [`extensions/subagent`](extensions/subagent/README.md) | 把自包含任务交给独立上下文的子代理，角色用 Markdown 文件定义；默认不声明委派工具和角色清单；启用 `tool_search` 后模型可按需加载，也可用 `/subagent` 手动切换；状态栏显示运行数，快捷键（默认 Alt+S，可调回 Ctrl+O）打开子代理面板。 |
 | [`extensions/ui`](extensions/ui/README.md) | 优化启动资源、终端状态栏、输入提示符和工具调用的显示。 |
 
-## Prompt 预设
-
-| 命令 | 用途 |
-| --- | --- |
-| [`/in-your-word`](prompts/in-your-word.md) | 动手前复述目标、问题、交付物和边界，等你确认。 |
-| [`/arch <path>`](prompts/arch.md) | 读需求、查调用关系、比较架构方案并给出迁移顺序，确认后再编码。路径带空格时可写 `/arch "docs/my spec.md"`。 |
-| [`/bro`](prompts/bro.md) | 把上一条消息用大白话重讲一遍。 |
-| [`/commit`](prompts/commit.md) | 安全审查指定范围的改动并创建本地 Git 提交，不推送。 |
-| [`/codereview`](prompts/codereview.md) | 只读审查指定改动，仅报告有运行证据的问题。 |
-
-模板随包加载；在已打开的 Pi 会话中用 `/reload` 刷新。
-
 ## 兼容性与边界
 
 - 目前在 **Pi 1.8.0 / macOS** 上验证。更早的 Pi 版本、Linux 和 Windows 尚未验证；UI 和 Guard 都依赖 Pi 的宿主行为。
