@@ -10,7 +10,6 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  type BeforeAgentStartEvent,
   type ExtensionAPI,
   type ExtensionContext,
   getAgentDir,
@@ -692,19 +691,6 @@ function makePlaceholderResult(call: NormalizedCall): SingleResult {
   };
 }
 
-// Prefer a diffable section, but keep the text fallback for hosts without sections.
-function setSubagentPrompt(
-  event: BeforeAgentStartEvent,
-  content: string,
-) {
-  const sections = event.systemPromptOptions?.sections;
-  if (sections) {
-    sections.subagents = content;
-    return;
-  }
-  return { systemPrompt: `${event.systemPrompt}\n\n## Available Subagents\n\n${content}` };
-}
-
 // ---------------------------------------------------------------------------
 // Extension entry point
 // ---------------------------------------------------------------------------
@@ -791,11 +777,16 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  // Delegation is opt-in per session: the tool is registered inactive and the
-  // agent catalog is only injected while it is active, so a session that never
-  // runs /subagent pays nothing for either.
-  const delegationOffHint = "Run /subagent to include it.";
+  const toolDescription = formatSubagentToolDescription();
   let discoveredAgents: AgentConfig[] = [];
+  let manuallyDisabled = false;
+  // /reload recreates the extension runtime, but keeps the same session manager.
+  const globals = globalThis as unknown as Record<symbol, WeakSet<ExtensionContext["sessionManager"]> | undefined>;
+  const reloadKey = Symbol.for("ffill.subagent.disabled-on-reload.v1");
+  const disabledOnReload = (globals[reloadKey] ??= new WeakSet());
+  pi.on("session_shutdown", (event, ctx) => {
+    if (event.reason === "reload" && manuallyDisabled) disabledOnReload.add(ctx.sessionManager);
+  });
 
   function discoverCatalog(ctx: ExtensionContext): AgentConfig[] | undefined {
     try {
@@ -816,8 +807,10 @@ export default function (pi: ExtensionAPI) {
   // turns delegation on and turns it off again when it is already on.
   function toggleDelegation(ctx: ExtensionContext): void {
     if (pi.getActiveTools().includes("subagent")) {
+      manuallyDisabled = true;
       pi.setActiveTools(pi.getActiveTools().filter((name) => name !== "subagent"));
-      ctx.ui.notify("Subagent delegation off. Requests no longer declare the tool or its agent catalog.", "info");
+      registerDelegationTool();
+      ctx.ui.notify("Subagent delegation off. Run /subagent to allow delegation again.", "info");
       return;
     }
     if (denyPolicy.error) {
@@ -826,9 +819,13 @@ export default function (pi: ExtensionAPI) {
     }
     if (!canDelegate) {
       ctx.ui.notify(
-        `Subagent delegation is unavailable at depth ${currentDepth}/${maxDepth}. ${delegationOffHint}`,
+        `Subagent delegation is unavailable at depth ${currentDepth}/${maxDepth}.`,
         "info",
       );
+      return;
+    }
+    if (!pi.getAllTools().some((tool) => tool.name === "subagent")) {
+      ctx.ui.notify("Subagent delegation is excluded by the current tool selection.", "info");
       return;
     }
     if (!discoverCatalog(ctx)) return;
@@ -838,6 +835,10 @@ export default function (pi: ExtensionAPI) {
         "info",
       );
       return;
+    }
+    if (manuallyDisabled) {
+      manuallyDisabled = false;
+      registerDelegationTool();
     }
     pi.setActiveTools([...pi.getActiveTools(), "subagent"]);
     const names = discoveredAgents.map((agent) => agent.name).join(", ");
@@ -853,7 +854,11 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Auto-discover agents on session start.
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
+    if (canDelegate && event.reason === "reload" && disabledOnReload.delete(ctx.sessionManager)) {
+      manuallyDisabled = true;
+      registerDelegationTool();
+    }
     if (denyPolicy.error) {
       if (ctx.hasUI) ctx.ui.notify(denyPolicy.error, "error");
       return;
@@ -891,23 +896,19 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  // Inject available agents into the system prompt.
-  pi.on("before_agent_start", async (event, ctx) => {
-    if (!canDelegate || denyPolicy.error || !pi.getActiveTools().includes("subagent")) return;
-    // Revalidate the selected owner so a changed file cannot leave a stale private catalog.
-    if (ownerContext !== undefined) {
-      try {
-        discoveredAgents = discoverEffectiveAgentsWithStarter(
-          ctx.cwd, shouldIncludeProjectAgents(ctx.cwd, ctx.isProjectTrusted()), ownerContext,
-        ).discovery.agents.filter((agent) => !denyPolicy.names.has(agent.name));
-      } catch (error) {
-        discoveredAgents = [];
-        return setSubagentPrompt(event, `Subagent delegation unavailable: ${String(error)}`);
-      }
+  pi.on("before_agent_start", (event, ctx) => {
+    if (!canDelegate || denyPolicy.error || manuallyDisabled) return;
+    const active = pi.getActiveTools();
+    const loaded = active.includes("subagent");
+    const searchable = !loaded && active.includes("tool_search") &&
+      pi.getAllTools().some((tool) => tool.name === "subagent" && tool.exposure === "deferred");
+    if (!loaded && !searchable) return;
+    // Refresh before the declaration is built, also when tool_search loads it later in this run.
+    discoverCatalog(ctx);
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && discoveredAgents.length && searchable) {
+      sections.subagent_discovery = 'For independent parallel work or a second opinion, use tool_search with query "subagent" to load delegation and see available roles.';
     }
-    if (discoveredAgents.length === 0) return;
-
-    return setSubagentPrompt(event, formatAvailableSubagentsPrompt(discoveredAgents, depthConfig));
   });
 
   pi.on("tool_result", (event) => {
@@ -918,20 +919,28 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  // Register the subagent tool. It starts inactive so an unused session does not
-  // pay for the tool schema, the description, or the agent catalog.
-  if (canDelegate) {
+  if (canDelegate) registerDelegationTool();
+
+  function registerDelegationTool() {
     pi.registerTool({
       name: "subagent",
       label: "Subagent",
-      description: formatSubagentToolDescription(),
+      description: toolDescription,
       parameters: SubagentParams,
       defaultActive: false,
+      exposure: manuallyDisabled ? "hidden" : denyPolicy.error ? "direct" : "deferred",
+      // tool_search reapplies the loadout within the current run; before_agent_start does not run again.
+      prepareLoadout: () => discoveredAgents.length ? {
+        descriptions: {
+          subagent: `${toolDescription}\n\nAvailable subagents:\n${formatAvailableSubagentsPrompt(discoveredAgents, depthConfig)}`,
+        },
+      } : undefined,
 
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
-        if (denyPolicy.error) {
+        const disabledReason = denyPolicy.error ?? (manuallyDisabled ? "Subagent delegation is disabled. Run /subagent to allow delegation again." : undefined);
+        if (disabledReason) {
           return {
-            content: [{ type: "text", text: denyPolicy.error }],
+            content: [{ type: "text", text: disabledReason }],
             details: makeDetailsFactory(null)([], true),
           };
         }

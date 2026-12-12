@@ -225,9 +225,10 @@ export function renderStartupResources(width: number, data: StartupResources, th
 	const active = sections.filter((key) => data[key]?.length);
 	const manySkills = (data.Skills?.length ?? 0) > manySkillsThreshold;
 	const dedicatedSkills = manySkills && contentWidth >= 84 && active.length > 1;
-	const leftKeys = dedicatedSkills ? ["Skills"] as const : active.filter((key) => key === "Context" || key === "Skills");
-	const rightKeys = dedicatedSkills ? active.filter((key) => key !== "Skills") : (["Extensions", "Prompts"] as const).filter((key) => active.includes(key));
-	const dual = contentWidth >= 84 && leftKeys.length > 0 && rightKeys.length > 0;
+	const leftBase = dedicatedSkills ? ["Skills"] as const : active.filter((key) => key === "Context" || key === "Skills");
+	const rightBase = active.filter((key) => key === "Extensions" || (dedicatedSkills && key === "Context"));
+	const hasPrompts = active.includes("Prompts");
+	const dual = contentWidth >= 84 && leftBase.length > 0 && (rightBase.length > 0 || hasPrompts);
 	const layouts: { art: string[]; side: number; dense?: boolean }[] = [];
 	if (contentWidth >= portraitWidth) {
 		// Keep the avatar beside both rails on ordinary desktop widths, even
@@ -305,7 +306,18 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		let resources: string[];
 		if (dual) {
 			const rightWidth = splitWidth - leftWidth;
-			let left = column(leftKeys, leftWidth);
+			const leftWithPrompts = [...leftBase, "Prompts"] as const;
+			const promptArea = rightBase.length ? leftWidth : resourceWidth;
+			// Test the packed, unfolded left rail first: never hide skills just
+			// to keep prompts under them when prompts can move to the right.
+			const promptsFit = hasPrompts && resourceColumn(leftWithPrompts, !dense && promptArea >= 14, theme,
+				(key) => resourceBody(key, data[key]!, promptArea, theme)).length <= budget;
+			const leftKeys = promptsFit ? leftWithPrompts : leftBase;
+			const rightKeys = hasPrompts && !promptsFit
+				? (["Context", "Prompts", "Extensions"] as const).filter((key) => key === "Prompts" || rightBase.includes(key))
+				: rightBase;
+			const leftArea = rightKeys.length ? leftWidth : promptArea;
+			let left = column(leftKeys, leftArea);
 			let right = column(rightKeys, rightWidth);
 			const height = Math.max(left.length, right.length);
 			if (fold && height > budget) {
@@ -314,7 +326,7 @@ export function renderStartupResources(width: number, data: StartupResources, th
 				const leftLimit = Math.max(budget, right.length);
 				const rightLimit = Math.max(budget, left.length);
 				hidden = 0;
-				left = column(leftKeys, leftWidth, leftLimit);
+				left = column(leftKeys, leftArea, leftLimit);
 				right = column(rightKeys, rightWidth, rightLimit);
 			}
 			// Use allocated widths for wrapping, but actual widths for placement.

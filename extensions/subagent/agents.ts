@@ -14,6 +14,7 @@ import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter } from "@earendil-works/
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type AgentScope = "user" | "project" | "both";
 export type SessionPreference = "ephemeral" | "persistent" | "either";
@@ -353,6 +354,8 @@ export function resolveOwnerSubagents(raw: string | undefined): AgentConfig[] {
 	}
 }
 
+const bundledRolesDir = fileURLToPath(new URL("./roles/", import.meta.url));
+
 /** Shared effective catalog for prompt visibility and execution. */
 export function discoverEffectiveAgentsWithStarter(
 	cwd: string,
@@ -360,8 +363,12 @@ export function discoverEffectiveAgentsWithStarter(
 	ownerContext: string | undefined,
 ): StarterAgentDiscoveryResult {
 	const locals = resolveOwnerSubagents(ownerContext);
-	const result = discoverAgentsWithStarter(cwd, includeProjectAgents);
-	result.discovery.agents = mergeAgents(result.discovery.agents, locals);
+	// Bundled roles are non-project defaults, not files installed into user config.
+	const bundled = loadAgentsFromDir(bundledRolesDir, "user");
+	const result = bundled.length
+		? { discovery: discoverAgents(cwd, "both", includeProjectAgents), createdAgentPath: null }
+		: discoverAgentsWithStarter(cwd, includeProjectAgents);
+	result.discovery.agents = mergeAgents(bundled, result.discovery.agents, locals);
 	return result;
 }
 

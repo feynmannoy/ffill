@@ -13,7 +13,7 @@
 import type { ExtensionAPI, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { StepFrame, type FrameState } from "./frame.ts";
 import { decide, loadConfig } from "./policy.ts";
-import { commandFor, formatDuration, skillReadName, stepTitle, summarizeOutcome } from "./summarize.ts";
+import { codemodeBashSummary, commandFor, formatDuration, skillReadName, stepTitle, summarizeOutcome } from "./summarize.ts";
 
 /** 行内共享状态里用来标记"已初始化"的私有字段。 */
 const INITIALIZED = "__stepFrame";
@@ -46,9 +46,13 @@ function rowState(ctx: Parameters<RenderCall>[2], toolName: string, args: unknow
 	state.tone = toolName === "subagent" ? "subagent" : undefined;
 	state.title = hint ? `${baseTitle} · ${hint}` : baseTitle;
 	state.command = commandFor(toolName, args);
+	if (state.codemode && state.hostExpanded !== ctx.expanded) {
+		state.codemode.scriptExpanded = undefined;
+		state.codemode.resultExpanded = undefined;
+	}
 	state.hostExpanded = ctx.expanded === true;
 	state.invalidate = ctx.invalidate;
-	state.badge = formatDuration(ctx.durationMs);
+	state.badge = toolName === "codemode" ? undefined : formatDuration(ctx.durationMs);
 	return state;
 }
 
@@ -61,6 +65,41 @@ export function registerStepFrames(pi: ExtensionAPI) {
 		const { skip, conflict } = decide(_toolName, base, config);
 		// skip：把这步整个交回它自己的渲染器（自带交互卡片的工具值得这么干）。
 		if (skip) return base;
+		if (_toolName === "codemode") {
+			const renderCall = base?.renderCall;
+			const renderResult = base?.renderResult;
+			if (!renderCall || !renderResult || base?.renderShell === "self") return base;
+			return {
+				renderShell: "self",
+				renderCall(args, theme, ctx) {
+					const state = rowState(ctx, _toolName, args);
+					const lastComponent = ctx.lastComponent instanceof StepFrame ? ctx.lastComponent.nativeContent : undefined;
+					state.codemode ??= {};
+					// The wrapper owns the script preview; let Pi handle highlighting and wrapping.
+					const content = renderCall(args, theme, { ...ctx, lastComponent, expanded: true });
+					return new StepFrame(state, theme, "head", ctx.outputPad ?? 1, content);
+				},
+				renderResult(result, options, theme, ctx) {
+					const state = rowState(ctx, _toolName, ctx.args);
+					const lastComponent = ctx.lastComponent instanceof StepFrame ? ctx.lastComponent.nativeContent : undefined;
+					const expanded = state.codemode?.resultExpanded ?? options.expanded;
+					const details = result.details as { calls?: Array<{ name?: string; args?: string }> } | undefined;
+					const presentation = !expanded && Array.isArray(details?.calls) ? {
+						...result,
+						details: {
+							...details,
+							calls: details.calls.map((call) => call?.name === "bash" && typeof call.args === "string"
+								? { ...call, args: codemodeBashSummary(call.args) }
+								: call),
+						},
+					} : result;
+					const content = renderResult(presentation, { ...options, expanded }, theme, { ...ctx, lastComponent, expanded });
+					state.status = ctx.isPartial ? "running" : ctx.isError ? "error" : "success";
+					state.tailReady = true;
+					return new StepFrame(state, theme, "tail", ctx.outputPad ?? 1, content);
+				},
+			};
+		}
 		return {
 			...(base ?? {}),
 			// self shell：不要 pi 的底色和 padding，框由我们自己画。

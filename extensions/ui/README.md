@@ -4,9 +4,9 @@ Pi 的本地 TUI 扩展：启动资源面板、Powerline footer、`>` 输入提�
 
 ## 启动资源面板
 
-参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。头像取自 Neovim 的 `5-alpha.lua`，使用终端默认前景色；放在资源侧边时，头像至少比文字栏低一行。能并排时，Skills 放在左侧资源栏，Prompts 和 Extensions 固定在右侧；空间足够时头像在左侧另占一栏，整组内容保持适度左侧留白；窄屏则叠放资源。清单先用可用高度填满第一列，再依次开第二、第三列；列宽按名称计算，列距随剩余宽度在 2–5 格间调整。组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名，并在包名下列成一行一条（`– `）；没有入口的包名仍按列排布。
+参考 [pi-welcome-screen](https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-welcome-screen) 的无边框布局。头像取自 Neovim 的 `5-alpha.lua`，使用终端默认前景色；放在资源侧边时，头像至少比文字栏低一行。能并排时，Skills 放在左侧资源栏，Prompts 优先排在 Skills 下方；左栏放不下完整的 Skills 和 Prompts 时，Prompts 整组移到右侧 Extensions 上方；空间足够时头像在左侧另占一栏，整组内容保持适度左侧留白；窄屏则叠放资源。清单先用可用高度填满第一列，再依次开第二、第三列；列宽按名称计算，列距随剩余宽度在 2–5 格间调整。组与组之间留一行。扩展按可辨识的来源分组，同包多个入口只写一次包名，并在包名下列成一行一条（`– `）；没有入口的包名仍按列排布。
 
-头像保留 Alpha 点阵，只裁掉第三行右侧多出的一格，让外缘为 30 列 × 14 行。高度不足时先尝试移到侧边，窗口窄到连 30 列也放不下时才显示文字 `Pi`，不缩放点阵。Skills 超过 12 个且横向空间足够时，Context 也移到右侧，让 Skills 独占一栏。资源仍放不下时，Skills 和 Extensions 按各自栏的剩余空间折叠并显示剩余项数；Context、Prompts 和启动诊断不折叠。沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生完整清单、路径和按键帮助。空白全屏欢迎页的提示贴在输入区上方，并为输入区组件和启动诊断预留高度。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
+头像保留 Alpha 点阵，只裁掉第三行右侧多出的一格，让外缘为 30 列 × 14 行。高度不足时先尝试移到侧边，窗口窄到连 30 列也放不下时才显示文字 `Pi`，不缩放点阵。Skills 超过 12 个且横向空间足够时，Context 移到右侧给 Skills 腾出空间。资源仍放不下时，Skills 和 Extensions 按各自栏的剩余空间折叠并显示剩余项数；Context、Prompts 和启动诊断不折叠。沿用 Pi 的全局展开快捷键（默认 `Ctrl+O`）切回原生完整清单、路径和按键帮助。空白全屏欢迎页的提示贴在输入区上方，并为输入区组件和启动诊断预留高度。尊重 Pi 的安静启动和其他 header 插件，不改动启动诊断。通过 Pi 1.8 的原生资源组件读取已加载的列表；无法识别组件时保留原生布局。也可用 `PI_UI_NATIVE_STARTUP=1 pi` 始终使用原生启动界面。
 
 ## Powerline footer
 
@@ -149,7 +149,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
  ╰──────────────────────────────────────────────────────╯
 ```
 
-`subagent` 不标 `⚠`：它在 `step-frames.json` 的 `quiet` 里，且框头会显示角色名与打开面板的键：
+`subagent` 是内置适配，不标 `⚠`，且框头会显示角色名与打开面板的键：
 
 ```
  ╭─ ✔ subagent explore, reviewer · Alt+S ─────── 0.4s ─╮
@@ -172,7 +172,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 
 ```json
 {
-  "quiet": ["web_search", "fetch_content"],
+  "quiet": ["some-extension-tool"],
   "skip": []
 }
 ```
@@ -182,20 +182,22 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 | `quiet` | 照套框，只是不标 `⚠` | 我就想要框，但别每次都提醒我 |
 | `skip` | 连框都不套，交回它自己的渲染器 | 那个工具自带卡片/按钮，框会把它废掉 |
 
-名字支持结尾 `*` 通配（`mcp__*`）。配置文件不存在或写坏了就退回默认（全框 + 全标），
+名字支持结尾 `*` 通配（`mcp__*`）。配置文件不存在或写坏了就只用内置规则，
 不会因此把 TUI 带崩；改了配置需要 `/reload`（只在扩展加载时读一次，不在渲染热路径里读文件）。
 
-扩展自带的 `step-frames.json` 对应下面的默认处理：
+以下适配已内置，不需要在 `step-frames.json` 里配置：
 
 | 工具 | 自带渲染器来自 | 默认处理 | 为什么 |
 |---|---|---|---|
 | `bash` `read` `write` `edit` `grep` `find` `ls` `powershell` | pi 内置 | 套框（不标 ⚠） | 它们的就是默认渲染，抢是本分 |
-| `web_search` `fetch_content` … （web-access 六个） | pi-web-access | **quiet** | 同上；想拿回策展卡片就挪到 `skip` |
-| `codemode` | pi 的 `codemodeRenderers` | **skip** | 它的渲染器会显示脚本正文 + 计时，套框后代码就看不到了 |
-| `subagent` | `extensions/subagent` | **quiet + 灰绿框** | 边框改用灰绿色（`#7AAA96`），框头带角色名与面板键；进 `quiet` 是因为它自带渲染器，不标 ⚠ |
+| `web_search` `fetch_content` 及原有 Web 工具别名 | `extensions/web-tools` / pi-web-access | **套框，不标 ⚠** | 可以用 `skip` 恢复原渲染 |
+| `codemode` | Pi 的原生渲染器 | **套框，保留原生内容** | 保留 JavaScript 高亮、子调用状态与费用、计时、文本及图片输出 |
+| `subagent` | `extensions/subagent` | **灰绿框，不标 ⚠** | 边框为 `#7AAA96`，框头带角色名与面板键 |
 | `tool_search` `subagent_launch` `subagents_enable` `contact_supervisor` | 无 | 套框 | 没有自带渲染器，框不会顶掉任何东西 |
 
-想看某个工具原本的样子：把它从 `quiet` 挪到 `skip`（或反过来）。
+想看某个工具原本的样子：只需把它加入 `skip`，该规则优先于内置适配。
+
+`codemode` 仍由 Pi 启用（例如 `pi --tools +codemode`）。长脚本默认预览前 6 个屏幕行；点击脚本末尾提示单独展开/折叠脚本，点击框头或结果切换结果，`Ctrl+O` 全局展开/折叠。`tools.bash()` 的子调用在折叠时显示 Bash 意图或短命令摘要，展开后显示 Pi 的原始参数预览。`# Intention:` 也是 `# Intent:` 的别名。若 Pi 已截断子调用参数，保留原预览；若 Pi 没提供完整的原生渲染器，不接管这一行。
 
 ## 实现要点
 

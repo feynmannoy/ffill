@@ -15,12 +15,15 @@ import {
 
 const ownRenderers = { renderCall: () => ({ render: () => [], invalidate() {} }) };
 
-test("默认加载扩展自带的套框规则", () => {
-	const config = loadConfig();
-	assert.deepEqual(decide("codemode", ownRenderers, config), { skip: true, conflict: false });
-	assert.deepEqual(decide("web_search", ownRenderers, config), { skip: false, conflict: false });
-	// subagent 现在也套框：灰绿框 + 不标 ⚠（已在 quiet 里）。
-	assert.deepEqual(decide("subagent", ownRenderers, config), { skip: false, conflict: false });
+test("默认配置为空，UI 已适配的工具不需要 quiet", () => {
+	assert.deepEqual(loadConfig(), EMPTY_CONFIG);
+	for (const name of ["codemode", "fetch_content", "web_search", "subagent", "websearch", "websearch_search", "get_search_content", "source_check"]) {
+		assert.deepEqual(decide(name, ownRenderers, EMPTY_CONFIG), { skip: false, conflict: false }, name);
+	}
+	assert.deepEqual(decide("codemode", ownRenderers, { skip: ["codemode"], quiet: [] }), {
+		skip: true,
+		conflict: false,
+	});
 });
 
 test("配置文件缺失、写坏、字段类型不对：都退回默认，不抛", (t) => {
@@ -50,14 +53,14 @@ test("名字匹配：全名 + 结尾星号前缀", () => {
 
 test("decide：skip 优先，quiet 只静音 ⚠ 不改变套框", () => {
 	// 默认：自带渲染器的第三方工具 → 套框 + 标 ⚠
-	assert.deepEqual(decide("web_search", ownRenderers, EMPTY_CONFIG), { skip: false, conflict: true });
+	assert.deepEqual(decide("third_party", ownRenderers, EMPTY_CONFIG), { skip: false, conflict: true });
 	// skip：整个让路
-	assert.deepEqual(decide("web_search", ownRenderers, { skip: ["web_search"], quiet: [] }), {
+	assert.deepEqual(decide("third_party", ownRenderers, { skip: ["third_party"], quiet: [] }), {
 		skip: true,
 		conflict: false,
 	});
 	// quiet：仍然套框，只是不标
-	assert.deepEqual(decide("web_search", ownRenderers, { skip: [], quiet: ["web_search"] }), {
+	assert.deepEqual(decide("third_party", ownRenderers, { skip: [], quiet: ["third_party"] }), {
 		skip: false,
 		conflict: false,
 	});

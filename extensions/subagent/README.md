@@ -8,17 +8,17 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 
 - 上游文档原本在 [`UPSTREAM-README.md`](UPSTREAM-README.md)，逐条覆盖每个参数和环境变量。
 - 上游维护者的仓库约定在 [`UPSTREAM-AGENTS.md`](UPSTREAM-AGENTS.md)。
-- 本目录**没有改动上游的调度/进程/会话逻辑**，只加了一个展示层（`ui/`）和一个打包适配：去掉上游 `package.json`/`package-lock.json`/`repro/`，由 ffill 根 `package.json` 的 `pi.extensions` 统一装载。
-- 改动集中在 `index.ts` 的五处接线（tracker / 快捷键 / 两个紧凑渲染器 / 会话生命周期 / 工具的按需激活与 `/subagent` 命令）、新增的 `ui/` 目录，以及 `contract.ts` 里角色清单的精简规则（只保留 use-when 触发句 + 截断 hint）；`runner.ts`、`agent*.ts`、`session-*.ts`、`output.ts` 与上游逐字一致。
-- 同步上游时：覆盖上述未改文件，再把 `index.ts` 的五处接线和 `contract.ts` 的精简规则补回去。
+- 本目录**没有改动上游的调度/进程/会话逻辑**。ffill 添加了展示层（`ui/`）和包内角色，并由根 `package.json` 的 `pi.extensions` 统一装载，不再保留上游 `package.json`/`package-lock.json`/`repro/`。
+- 改动集中在 `index.ts` 的五处接线（tracker / 快捷键 / 两个紧凑渲染器 / 会话生命周期 / 工具的按需激活与 `/subagent` 命令）、新增的 `ui/` 目录，以及 `contract.ts` 里角色清单的精简规则（只保留 use-when 触发句 + 截断 hint）；`runner.ts`、`session-*.ts`、`output.ts` 与上游逐字一致。
+- 同步上游时：覆盖上述未改文件，再把 `index.ts` 的五处接线、`contract.ts` 的精简规则，以及 `agents.ts` 中包内角色的合并规则补回去。
 
 ## 在 ffill 里的位置
 
 | 项目 | 值 |
 | --- | --- |
 | 扩展入口 | `./extensions/subagent/index.ts` |
-| 注册的工具 | `subagent`（默认**未激活**，`/subagent` 打开；`--tools subagent` 可让它始终激活） |
-| 角色目录 | `~/.pi/agent/agents/*.md`、最近的 `.pi/agents/*.md` |
+| 注册的工具 | `subagent`（默认**未激活**；启用 Pi 的 `tool_search` 后模型可按需加载，也可用 `/subagent` 手动开启） |
+| 角色目录 | [包内 `roles/*.md`](roles/)、`~/.pi/agent/agents/*.md`、最近的可信 `.pi/agents/*.md` |
 | 新增宿主依赖 | `@earendil-works/pi-ai`、`@earendil-works/pi-agent-core`（已加进根 `package.json` 的 peerDependencies） |
 
 ## 界面（ffill 适配）
@@ -76,7 +76,7 @@ thinking: high
 你是一个严格的代码审查者。给出文件路径和行号，不要泛泛而谈。
 ```
 
-主代理会在系统提示里看到一行一角色的清单（走 Pi 的 `sections.subagents`，改清单只 patch 这一节，不打掉 prompt 缓存）——前提是这个会话里执行过 `/subagent`，见上面的「上下文成本」。需要时它自己调用：
+工具加载后，主代理会在工具描述里看到一行一角色的精简清单。需要时它自己调用：
 
 ```json
 { "calls": [{ "agent": "code-reviewer", "prompt": "审查 src/auth.ts 的改动" }] }
@@ -87,7 +87,9 @@ thinking: high
 - **默认不继承父会话**（`initialContext: "empty"`）。要带上下文就显式传 `initialContext: "parent"`；子任务的 prompt 仍要自包含。
 - **命名会话**（`session: "review-auth"`）可以把同一个子代理的对话续下去，但它只在父会话已持久化、且该角色+cwd 组合下有效。
 - 一次最多 8 个 call，并发 4；默认委派深度 3 层，循环委派默认拦截。
-- 没有设置任何角色时，**首次启动会在 `~/.pi/agent/agents/explore.md` 自动创建一个起步角色**（这是上游行为）。
+- 包内默认提供 `explore`、`planner`、`code-reviewer`、`researcher` 和 `tester`，不会复制到个人目录。`agents/oracle.md` 仍只是示例。
+- 同名时 **可信项目 > 个人 > 包内**；角色私有的内联子代理仍只对其所属角色可见，并优先于同名普通角色。只有包内、个人和可信项目都没有可用角色时，才保留上游创建个人起步角色的行为。
+- 包内角色默认继承主会话模型。`researcher` 的网页查询依赖 ffill Web Tools；`explore` 在没有 CodeGraph 索引时使用文本搜索。
 
 ### 三个可调项（一般不用动）
 
@@ -97,22 +99,19 @@ thinking: high
 | `--no-subagent-prevent-cycles` / `PI_SUBAGENT_PREVENT_CYCLES` | 开启 | 拦截 A→B→A 的循环委派 |
 | `PI_SUBAGENT_DENY_AGENTS` | 空 | JSON 数组，禁止主代理调用的角色名 |
 
-## 上下文成本（默认不占）
+## 按需加载与上下文成本
 
 精简规则（`contract.ts`）：角色清单里每个角色只留**触发句**，不再粘整段 description——取句子里以 `Use`/`Prefer` 开头的那句（没有就取首句），硬上限 160 字符；`sessionHint` 也截到 120 字符。本机 5 个角色从 1586 字符降到 713 字符（约 397 → 178 tokens）。
 
-委派按会话**按需开启**：工具注册时带 `defaultActive: false`，所以没用它的会话里，请求里既没有 `subagent` 的工具声明，也没有可用角色清单。
+角色文件仍在启动时扫描。默认不声明 `subagent` 的工具 schema 和角色清单，也不自动开启 `tool_search`。使用 `pi --tools +tool_search`，或在 `settings.json` 中设置 `"defaultTools": ["+tool_search"]`，即可开启 Pi 的工具发现。`tool_search` 已激活且有可用角色时，扩展会提示模型在同一轮搜索并加载 `subagent`，再从工具描述中选择角色。
 
-- `/subagent`：开关。没开时把 `subagent` 加进活动工具集，下一轮请求开始带上工具 schema、描述和角色清单；已经开着就关掉（参数被忽略）。
-
-开启后的固定开销（本机 5 个角色实测）：系统提示里的角色清单 713 字符（≈178 tokens），工具 schema + 描述约 1.8k 字符（≈440 tokens），合计约 **620 tokens/请求**。关着的时候是 0。
-
-想让某个会话总是带着它，就照旧用 `--tools subagent` 或 `settings.json` 的 `defaultTools` 把它点名激活，`defaultActive: false` 不会挡住显式激活。非交互用法（`pi -p`、脚本、RPC）没有机会敲 `/subagent`，也必须显式点名，例：`pi -p --tools subagent "..."`。
+- `/subagent`：仍可手动开启，不触发模型请求。已经加载时执行会关闭委派，模型不能重新搜索或通过 codemode 调用，同一会话 `/reload` 后仍保持关闭；再次执行即可恢复。
+- `--tools subagent` 或 `settings.json` 的 `defaultTools` 仍可直接激活；宿主没有 `tool_search` 时，可采用显式或手动开启。
 
 ## 已知问题（来自本地代码审查，未修改）
 
 - **符号链接路径**：插件用 `fs.realpathSync` 处理 cwd，而 Pi 的 `SessionManager.findById` 不解符号链接。项目路径含软链（macOS 的 `/tmp`、`/var/folders`）时，命名会话可能被判定为“新建”。不用 `session` 参数就不会遇到。
-- **测试在 macOS 上是红的**：上游同步来的 `test/` 用例（`index.test.mjs`）在 macOS + Node 26 下 174 通过、12 失败（11 个是 `/var` 与 `/private/var` 的路径断言，1 个假设 20k 层嵌套 `JSON.stringify` 会抛错，Node 26 不会）。整套**没有接入 ffill 的默认 `npm test`**；只有本目录新增的 `test/lazy-activation.test.mjs`（按需激活契约）接进了 `npm test`。
+- **测试在 macOS 上是红的**：上游同步来的 `test/` 用例（`index.test.mjs`）在 macOS + Node 26 下 174 通过、12 失败（11 个是 `/var` 与 `/private/var` 的路径断言，1 个假设 20k 层嵌套 `JSON.stringify` 会抛错，Node 26 不会）。整套**没有接入 ffill 的默认 `npm test`**；`test/lazy-activation.test.mjs` 和 `test/model-activation.test.mjs` 分别验证开关契约及 Pi 宿主中的模型自激活。
 - **`runner-events.js` / `runner-cli.js` 是未类型化的 JS**（上游 `checkJs: false`），类型检查覆盖不到事件解析和 CLI 参数继承。
 
 ## 开发

@@ -1,5 +1,5 @@
 /**
- * 委派默认不占上下文：工具注册为未激活，代理目录只在 /subagent 打开后才注入。
+ * 委派默认不声明工具与清单；手动开关与模型按需加载共用工具 loadout。
  * 这个文件单独维护一份最小宿主壳，因为 test/index.test.mjs 里的旧壳还没跟上
  * registerShortcut / setActiveTools。
  */
@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+import { discoverEffectiveAgentsWithStarter } from "../agents.ts";
 import registerSubagentExtension from "../index.ts";
 
 function createHarness(activeTools = []) {
@@ -34,6 +36,9 @@ function createHarness(activeTools = []) {
       commands.set(name, definition);
     },
     registerShortcut() {},
+    getAllTools() {
+      return [...tools.values()];
+    },
     getActiveTools() {
       return [...activeTools];
     },
@@ -69,14 +74,9 @@ function createContext(cwd) {
   };
 }
 
-function workspace(t) {
+function workspace(t, withWorker = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagent-lazy-"));
-  const agents = path.join(dir, "agents");
-  fs.mkdirSync(agents, { recursive: true });
-  fs.writeFileSync(
-    path.join(agents, "worker.md"),
-    "---\nname: worker\ndescription: worker description\n---\n\nYou are worker.\n",
-  );
+  if (withWorker) writeRole(path.join(dir, "agents"), "worker", "worker description");
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   const previousDeny = process.env.PI_SUBAGENT_DENY_AGENTS;
@@ -91,7 +91,45 @@ function workspace(t) {
   return dir;
 }
 
+function writeRole(directory, name, description) {
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, `${name}.md`);
+  fs.writeFileSync(file, `---\nname: ${name}\ndescription: ${description}\n---\nYou are ${name}.\n`);
+  return file;
+}
+
+const bundledNames = ["code-reviewer", "explore", "planner", "researcher", "tester"];
 const sections = () => ({ other: "Keep me" });
+const catalogDescription = (harness) => harness.tools.get("subagent").prepareLoadout()?.descriptions.subagent;
+
+test("bundled roles work without user files; trusted project and user definitions override them", async (t) => {
+  const dir = workspace(t, false);
+  const userDir = path.join(dir, "agents");
+  const project = path.join(dir, "project");
+  const projectDir = path.join(project, ".pi", "agents");
+  const harness = createHarness();
+  const ctx = createContext(dir);
+  await harness.handlers.get("session_start")[0]({}, ctx);
+  assert.deepEqual(harness.activeTools, []);
+  assert.equal(fs.existsSync(userDir), false, "bundled roles make a personal starter unnecessary");
+  await harness.commands.get("subagent").handler("", ctx);
+  assert.deepEqual(harness.activeTools, ["subagent"]);
+  assert.deepEqual([...catalogDescription(harness).matchAll(/^- \*\*([^*]+)\*\*/gm)].map(match => match[1]), bundledNames);
+
+  const catalog = (trusted = false) => discoverEffectiveAgentsWithStarter(project, trusted, undefined);
+  const initial = catalog();
+  assert.equal(initial.createdAgentPath, null);
+  assert.deepEqual(initial.discovery.agents.map(agent => agent.name), bundledNames);
+  for (const agent of initial.discovery.agents) {
+    assert.equal(agent.filePath, fileURLToPath(new URL(`../roles/${agent.name}.md`, import.meta.url)));
+    assert.equal(agent.model, undefined, "packaged roles should inherit the parent's model");
+  }
+  const user = writeRole(userDir, "explore", "personal explorer");
+  const local = writeRole(projectDir, "explore", "project explorer");
+  const explore = (trusted) => catalog(trusted).discovery.agents.filter(agent => agent.name === "explore").map(agent => agent.filePath);
+  assert.deepEqual(explore(false), [user]);
+  assert.deepEqual(explore(true), [local]);
+});
 
 test("the subagent tool is registered inactive and injects no catalog until /subagent", async (t) => {
   const dir = workspace(t);
@@ -100,6 +138,8 @@ test("the subagent tool is registered inactive and injects no catalog until /sub
   await harness.handlers.get("session_start")[0]({}, ctx);
 
   assert.equal(harness.tools.get("subagent").defaultActive, false);
+  assert.equal(harness.tools.get("subagent").exposure, "deferred");
+  assert.doesNotMatch(harness.tools.get("subagent").description, /worker description/);
   assert.deepEqual([...harness.commands.keys()].sort(), ["subagent", "subagent-list"]);
   assert.deepEqual(harness.activeTools, []);
 
@@ -110,16 +150,11 @@ test("the subagent tool is registered inactive and injects no catalog until /sub
   assert.deepEqual(off, { other: "Keep me" });
   assert.equal(event.systemPrompt, "base");
 
-  // /subagent：工具进入活动集，下一轮注入目录。
+  // /subagent：工具进入活动集，清单随工具声明提供。
   await harness.commands.get("subagent").handler("", ctx);
   assert.deepEqual(harness.activeTools, ["subagent"]);
-  const on = sections();
-  assert.equal(
-    await harness.handlers.get("before_agent_start")[0]({ systemPrompt: "base", systemPromptOptions: { sections: on } }, ctx),
-    undefined,
-  );
-  assert.equal(on.subagents, "- **worker**: worker description");
-  assert.match(ctx.ui.messages.at(-1).message, /Subagent delegation on \(1 agents: worker\)/);
+  assert.match(catalogDescription(harness), /^- \*\*worker\*\*: worker description$/m);
+  assert.match(ctx.ui.messages.at(-1).message, /Subagent delegation on \(6 agents: .*worker\)/);
 });
 
 test("/subagent again turns delegation off and stops the catalog", async (t) => {
@@ -130,6 +165,9 @@ test("/subagent again turns delegation off and stops the catalog", async (t) => 
 
   await harness.commands.get("subagent").handler("", ctx);
   assert.deepEqual(harness.activeTools, ["read"]);
+  assert.equal(harness.tools.get("subagent").exposure, "hidden");
+  const blocked = await harness.tools.get("subagent").execute("stale-call", {}, undefined, undefined, ctx);
+  assert.match(blocked.content[0].text, /delegation is disabled/);
   assert.match(ctx.ui.messages.at(-1).message, /delegation off/i);
 
   const off = sections();
@@ -141,7 +179,8 @@ test("/subagent again turns delegation off and stops the catalog", async (t) => 
 
   await harness.commands.get("subagent").handler("", ctx);
   assert.deepEqual(harness.activeTools, ["read", "subagent"]);
-  assert.match(ctx.ui.messages.at(-1).message, /delegation on \(1 agents: worker\)/);
+  assert.equal(harness.tools.get("subagent").exposure, "deferred");
+  assert.match(ctx.ui.messages.at(-1).message, /delegation on \(6 agents: .*worker\)/);
 });
 
 test("stray arguments are ignored and the panel never disturbs the tool set", async (t) => {

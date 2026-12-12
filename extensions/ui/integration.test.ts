@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stripVTControlCharacters } from "node:util";
 import { ToolExecutionComponent, initTheme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { registerStepFrames } from "./step-frames.ts";
@@ -376,6 +377,7 @@ test("未跳过的工具都能被框住（内置 / MCP / 扩展工具 / 无渲�
 		["tool_search", { parameters: {}, execute() {} }],
 		["mcp__fixture__search", withOwn()],
 		["web_search", withOwn()],
+		["fetch_content", withOwn()],
 	];
 
 	for (const [name, base] of cases) {
@@ -400,15 +402,92 @@ test("未跳过的工具都能被框住（内置 / MCP / 扩展工具 / 无渲�
 		const lines = rendered.filter((line) => line.trim() !== "");
 		assert.match(lines[0], /╭─ ✔ /, `${name} 的框头不对：${lines[0]}`);
 		assert.match(lines.at(-1) ?? "", /╰─+╯/, `${name} 的框没闭上`);
-		if (name === "web_search") assert.doesNotMatch(lines.join("\n"), /⚠/);
+		if (name === "web_search" || name === "fetch_content") assert.doesNotMatch(lines.join("\n"), /⚠/);
 	}
 });
 
-test("扩展自带的跳过规则保留 codemode 的原渲染器", () => {
+test("codemode 缺少原生渲染槽时不接管", () => {
 	const base = otherExtensionBase();
 	const renderers = captureRenderers("codemode", base);
 	assert.equal(renderers.renderShell, undefined);
 	assert.equal(renderers.renderCall, base.renderCall);
+});
+
+test("codemode 套框后保留 Pi 的脚本、增量子调用、费用、计时与展开", async () => {
+	// 仅测试依赖宿主内部模块；扩展通过公开的 next() 获取渲染器。
+	const host = import.meta.resolve("@earendil-works/pi-coding-agent");
+	const { codemodeRenderers } = await import(new URL("./extensions/codemode/renderer.js", host).href);
+	const command = "# Intention : Run the UI tests\nnpm test";
+	const code = [
+		'const file = await tools.read({ path: "README.md" });',
+		...Array.from({ length: 8 }, (_, i) => `// script line ${i + 2}`),
+		`await tools.bash({ command: ${JSON.stringify(command)} });`,
+		"return file;",
+	].join("\n");
+	const component = new ToolExecutionComponent(
+		"codemode", "code-1", { code },
+		{ outputPad: 1 }, captureRenderers("codemode", codemodeRenderers) as never, noopUi as never, "/tmp",
+	);
+	const call = { name: "read", args: "README.md", status: "running" };
+	const bash = { name: "bash", args: JSON.stringify({ timeout: 7, command }), status: "ok", durationMs: 30 };
+	const render = () => stripVTControlCharacters(component.render(80).join("\n"));
+	component.markExecutionStarted();
+	try {
+		assert.match(render(), /╭─ ◐ codemode/);
+		assert.match(render(), /tools\.read/);
+		assert.match(render(), /\+5 lines · click to expand script/);
+		assert.doesNotMatch(render(), /return file/);
+		assert.match(render(), /╰─+╯/);
+		component.updateResult({ content: [], details: { calls: [call] }, isError: false }, true);
+		assert.match(render(), /╭─ ◐ codemode/);
+		assert.match(render(), /… read README\.md/);
+		assert.match(render(), /Elapsed/);
+	} finally {
+		component.updateResult({
+			content: [
+				{ type: "text", text: "Script failed\nWall time 0.420 seconds\nOutput:\n" },
+				{ type: "text", text: "Partial output\nScript error: read failed" },
+			],
+			details: { calls: [
+				{ ...call, status: "error", durationMs: 40, cost: 0.02, error: "README was not found" },
+				bash,
+				{ ...bash, args: '{"command":"# Intent: truncated...' },
+			] },
+			isError: true,
+			durationMs: 420,
+		}, false);
+	}
+	widths(component.render(80), 80);
+	const collapsed = render();
+	assert.match(collapsed, /╭─ ✖ codemode/);
+	assert.match(collapsed, /✗ read README\.md 40ms \$0\.02/);
+	assert.match(collapsed, /Took 0\.4s/);
+	assert.match(collapsed, /Script error: read failed/);
+	assert.match(collapsed, /✓ bash · Run the UI tests 30ms/);
+	assert.match(collapsed, /✓ bash \{"command":"# Intent: truncated\.\.\./);
+	assert.doesNotMatch(collapsed, /Script failed\nWall time|README was not found|"timeout":7|⚠/);
+	const click = (y: number) => assert.ok(component.handleMouse({ type: "click", button: "left", x: 10, y, width: 80 } as never)?.handled);
+	click(1); // Tool title expands the result, not the script.
+	assert.match(render(), /README was not found/);
+	assert.match(render(), /✓ bash \{"timeout":7,"command":"# Intention/);
+	assert.doesNotMatch(render(), /✓ bash · Run the UI tests/);
+	assert.doesNotMatch(render(), /return file/);
+	const scriptHintRow = render().split("\n").findIndex((line) => line.includes("click to expand script"));
+	assert.ok(scriptHintRow > 0);
+	click(scriptHintRow);
+	assert.match(render(), /return file/);
+	assert.match(render(), /README was not found/);
+	click(1); // The full script stays open when only the result is closed.
+	assert.match(render(), /return file/);
+	assert.doesNotMatch(render(), /README was not found/);
+	component.setExpanded(true); // Pi's global keyboard toggle takes over again.
+	assert.match(render(), /README was not found/);
+	assert.match(render(), /✓ bash \{"timeout":7,"command"/);
+	component.setExpanded(false);
+	assert.doesNotMatch(render(), /README was not found|return file/);
+	for (const width of [12, 24, 40]) {
+		assert.ok(component.render(width).every((line) => visibleWidth(line) <= width));
+	}
 });
 
 test("subagent 也套框，标题带角色名和面板快捷键，且不标 ⚠", () => {

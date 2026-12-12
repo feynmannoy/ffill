@@ -6,6 +6,7 @@
  * 所以每个片段都是独立着色的完整字符串。
  */
 
+import { stripVTControlCharacters } from "node:util";
 import {
 	type Component,
 	type TuiMouseEvent,
@@ -59,11 +60,13 @@ export interface FrameState {
 	 * 所以「有没有 tail」不能靠 status 推断，否则 head 会把命令画两遍。
 	 */
 	tailReady?: boolean;
+	codemode?: { scriptExpanded?: boolean; resultExpanded?: boolean };
 }
 
 const ELLIPSIS = "…";
 /** 再窄就画不出框了，退回一行纯文本。 */
 const MIN_INNER = 14;
+const CODEMODE_SCRIPT_PREVIEW_LINES = 6;
 
 export function isExpanded(state: FrameState): boolean {
 	return state.override ?? state.hostExpanded;
@@ -165,31 +168,61 @@ export class StepFrame implements Component {
 	private readonly theme: FrameTheme;
 	private readonly role: "head" | "tail";
 	private readonly pad: number;
+	readonly nativeContent?: Component;
+	private scriptHintRow?: number;
 
-	constructor(state: FrameState, theme: FrameTheme, role: "head" | "tail", pad: number) {
+	constructor(state: FrameState, theme: FrameTheme, role: "head" | "tail", pad: number, nativeContent?: Component) {
 		this.state = state;
 		this.theme = theme;
 		this.role = role;
 		this.pad = pad;
+		this.nativeContent = nativeContent;
 	}
 
 	render(width: number): readonly string[] {
+		this.scriptHintRow = undefined;
 		const inner = width - this.pad * 2;
-		if (inner < MIN_INNER) return this.role === "head" ? fallbackLines(this.state, width) : [];
+		const framed = inner >= MIN_INNER;
+		if (!framed && !this.nativeContent) return this.role === "head" ? fallbackLines(this.state, width) : [];
 
 		const theme = this.theme;
 		const token = this.state.isSkillRead ? SKILL_TOKEN : borderToken(this.state);
-		const contentWidth = inner - 4;
+		const contentWidth = framed ? inner - 4 : Math.max(width, 1);
 		const inset = " ".repeat(this.pad);
 		const lines: string[] = [];
 		// 每行内容恰好 inner 宽，两侧各留 pad，总宽等于终端宽度。
 		const push = (line: string) => lines.push(inset + line + inset);
 		const pushBody = (text: string, bodyToken = token) => {
-			push(bodyLine(text, inner, theme, this.state.isSkillRead ? token : bodyToken, contentWidth));
+			if (framed) push(bodyLine(text, inner, theme, this.state.isSkillRead ? token : bodyToken, contentWidth));
+			else lines.push(truncateToWidth(text, width, ELLIPSIS));
 		};
 		const expanded = isExpanded(this.state);
 		// 结果还没回来时没有 tail，head 必须自己把框合上。
 		const tailPending = this.state.tailReady !== true;
+
+		if (this.nativeContent) {
+			// Pi already wraps, highlights and limits its own content for the given width.
+			let nativeLines = this.nativeContent.render(contentWidth);
+			if (this.role === "head") {
+				if (framed) push(topLine(this.state, inner, theme, token));
+				else lines.push(...fallbackLines(this.state, width));
+				// Keep native diagnostics, but don't repeat the plain native heading.
+				if (stripVTControlCharacters(nativeLines[0] ?? "").trim() === this.state.title) {
+					nativeLines = nativeLines.slice(1);
+				}
+			}
+			const hidden = nativeLines.length - CODEMODE_SCRIPT_PREVIEW_LINES;
+			const hasScriptPreview = this.role === "head" && this.state.codemode && hidden > 0;
+			const showScript = this.state.codemode?.scriptExpanded ?? this.state.hostExpanded;
+			if (hasScriptPreview && !showScript) nativeLines = nativeLines.slice(0, CODEMODE_SCRIPT_PREVIEW_LINES);
+			for (const line of nativeLines) pushBody(line);
+			if (hasScriptPreview) {
+				this.scriptHintRow = lines.length;
+				pushBody(paint(theme, "muted", showScript ? "… Click to collapse script" : `… +${hidden} lines · click to expand script`));
+			}
+			if (framed && (this.role === "tail" || tailPending)) push(bottomLine(inner, theme, token));
+			return lines;
+		}
 
 		if (this.role === "head") {
 			push(topLine(this.state, inner, theme, token));
@@ -242,10 +275,24 @@ export class StepFrame implements Component {
 	/** 单击整行折叠/展开；键盘用户走 pi 自带的 Ctrl+O。 */
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		if (event.type !== "click" || event.button !== "left") return undefined;
+		const codemode = this.state.codemode;
+		if (codemode) {
+			if (event.y === this.scriptHintRow) {
+				codemode.scriptExpanded = !(codemode.scriptExpanded ?? this.state.hostExpanded);
+			} else if (this.state.tailReady) {
+				codemode.resultExpanded = !(codemode.resultExpanded ?? this.state.hostExpanded);
+			} else {
+				return undefined;
+			}
+			this.state.invalidate();
+			return { handled: true, render: true };
+		}
 		this.state.override = !isExpanded(this.state);
 		this.state.invalidate();
 		return { handled: true, render: true };
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.nativeContent?.invalidate();
+	}
 }

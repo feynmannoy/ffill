@@ -4,7 +4,7 @@
  * 读扩展目录中的 `step-frames.json`：
  *
  * ```json
- * { "skip": ["web_search", "mcp__*"], "quiet": ["subagent"] }
+ * { "skip": ["web_search", "mcp__*"], "quiet": ["another-tool"] }
  * ```
  *
  * - `skip`  ：这个工具连框都不套，交回它自己的渲染器 —— 适合自带交互卡片的重 UI 扩展
@@ -34,6 +34,12 @@ export const BUILTIN_TOOLS: ReadonlySet<string> = new Set([
 	"find",
 	"ls",
 	"powershell",
+]);
+
+/** UI 已知并主动适配的工具，不需要在 quiet 里重复配置。 */
+const SUPPORTED_TOOLS = new Set([
+	"fetch_content", "web_search", "subagent", "codemode",
+	"websearch", "websearch_search", "get_search_content", "source_check",
 ]);
 
 function namesOf(value: unknown): string[] {
@@ -86,6 +92,7 @@ export function decide(
 ): Verdict {
 	if (matches(config.skip, toolName)) return { skip: true, conflict: false };
 	const conflict =
-		!BUILTIN_TOOLS.has(toolName) && drawsItself(base) && !matches(config.quiet, toolName);
+		!BUILTIN_TOOLS.has(toolName) && !SUPPORTED_TOOLS.has(toolName) &&
+		drawsItself(base) && !matches(config.quiet, toolName);
 	return { skip: false, conflict };
 }

@@ -37,7 +37,7 @@ const ARG_CHARS = 12;
 /** 首行的 `# Intent: …` 或普通注释。 */
 const INTENT_COMMENT = /^\s*#\s*(\S.*)$/;
 /** 框头只显示注释正文，兼容现用的 Intent 和旧的意图标签。 */
-const INTENT_LABEL = /^(?:Intent\s*[:：]\s*|意图(?:\s*[:：]\s*|\s+))/;
+const INTENT_LABEL = /^(?:Intent(?:ion)?\s*[:：]\s*|意图(?:\s*[:：]\s*|\s+))/;
 // Consume quoted text and escapes before looking for a heredoc (not a here-string).
 const HEREDOC_SYNTAX = /\\.|"(?:\\.|[^"\\])*"|'[^']*'|(?<!<)<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
 
@@ -147,6 +147,19 @@ export function commandSummary(full: string): string {
 	const shown = segments.slice(0, 3).map(compactSegment);
 	if (segments.length > 3) shown.push(`+${segments.length - 3}`);
 	return shown.join(" · ");
+}
+
+/** Pi supplies nested call args as a possibly truncated JSON preview. Never guess missing source. */
+export function codemodeBashSummary(args: string): string {
+	let parsed: { command?: unknown } | null;
+	try {
+		parsed = JSON.parse(args);
+	} catch {
+		return args;
+	}
+	return typeof parsed?.command === "string" && parsed.command.trim()
+		? `· ${commandSummary(parsed.command)}`
+		: args;
 }
 
 /** 展开态要显示的完整命令。 */

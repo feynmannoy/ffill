@@ -36,17 +36,16 @@ test("startup layout stacks, splits resources, then puts the mark in its own col
 	}
 });
 
-test("Prompts share the right rail with Extensions even with few skills", () => {
-	for (const width of [104, 156]) {
-		const headings = (resources: typeof data | Omit<typeof data, "Extensions">) => {
+test("Prompts sit below Skills when the left rail fits, with or without Extensions", () => {
+	for (const width of [58, 104, 156]) {
+		for (const resources of [data, { ...data, Extensions: [] }]) {
 			const rows = renderStartupResources(width, resources, theme).map(plain);
-			return (name: string) => rows.find((line) => line.includes(`[${name}]`))?.indexOf(`[${name}]`) ?? -1;
-		};
-		const withExtensions = headings(data);
-		assert.equal(withExtensions("Prompts"), withExtensions("Extensions"));
-		assert.ok(withExtensions("Prompts") > withExtensions("Skills"));
-		const withoutExtensions = headings({ Skills: data.Skills, Context: data.Context, Prompts: data.Prompts });
-		assert.ok(withoutExtensions("Prompts") > withoutExtensions("Skills"));
+			const row = (name: string) => rows.findIndex((line) => line.includes(`[${name}]`));
+			assert.ok(row("Skills") >= 0);
+			assert.ok(row("Prompts") > row("Skills"));
+			assert.equal(rows[row("Prompts")].indexOf("[Prompts]"), rows[row("Skills")].indexOf("[Skills]"));
+			if (width < 84 && resources.Extensions.length) assert.ok(row("Extensions") > row("Prompts"));
+		}
 	}
 });
 
@@ -186,11 +185,19 @@ test("many skills get their own column and use three mini-columns before folding
 	const tall = renderStartupResources(156, resources, theme, hint, 38).map(plain);
 	const heading = tall.find((line) => line.includes("[Skills]"))!;
 	const prompt = tall.find((line) => line.includes("[Prompts]"))!;
-	assert.ok(prompt.indexOf("[Prompts]") > heading.indexOf("[Skills]"));
-	assert.ok(tall.some((line) => /skill-01 +• skill-35\b/.test(line)));
+	assert.equal(prompt.indexOf("[Prompts]"), heading.indexOf("[Skills]"));
+	assert.ok(tall.indexOf(prompt) > tall.indexOf(heading));
+	assert.ok(tall.some((line) => /skill-01 +• skill-\d+\b/.test(line)));
 	assert.ok(tall.every((line) => (line.match(/• skill-/g)?.length ?? 0) <= 2));
 	assert.doesNotMatch(tall.join("\n"), /… \+\d+ more/);
-	const short = renderStartupResources(156, resources, theme, hint, 21).map(plain).join("\n");
+	const shortRows = renderStartupResources(156, resources, theme, hint, 21).map(plain);
+	const shortPrompt = shortRows.findIndex((line) => line.includes("[Prompts]"));
+	const shortExtension = shortRows.findIndex((line) => line.includes("[Extensions]"));
+	assert.ok(shortPrompt >= 0 && shortPrompt < shortExtension);
+	const rightColumn = shortRows[shortPrompt].indexOf("[Prompts]");
+	assert.equal(rightColumn, shortRows[shortExtension].indexOf("[Extensions]"));
+	assert.ok(rightColumn > shortRows[0].indexOf("[Skills]"));
+	const short = shortRows.join("\n");
 	const shown = [...short.matchAll(/skill-\d+/g)].length;
 	assert.equal(shown, 48);
 	assert.deepEqual([...short.matchAll(/… \+(\d+) more/g)].map((m) => Number(m[1])), [53 - shown]);

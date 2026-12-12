@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandLines, formatDuration, stepTitle, summarizeOutcome } from "./summarize.ts";
+import { codemodeBashSummary, commandLines, formatDuration, stepTitle, summarizeOutcome } from "./summarize.ts";
 
 test("标题：bash 说人话，其余工具是工具名 + 文件名", () => {
 	assert.equal(stepTitle("bash", { command: "npm   test\n--watch" }), "npm test · --watch");
@@ -60,6 +60,15 @@ test("Bash strips the Intent label without changing the title or command", () =>
 	assert.deepEqual(commandLines(command), command.split("\n"));
 	assert.equal(stepTitle("bash", { command: "# Intent:\ncd /tmp && npm test" }), "cd · npm test");
 	assert.equal(stepTitle("bash", { command: "# Intent documentation\ncd /tmp" }), "Intent documentation");
+	assert.equal(stepTitle("bash", { command: "# Intention : 跑测试\nnpm test" }), "跑测试");
+});
+
+test("codemode Bash 复用 Bash 摘要；预览截断时不猜测", () => {
+	assert.equal(codemodeBashSummary(JSON.stringify({ command: "# Intention : 跑测试\nnpm test" })), "· 跑测试");
+	assert.equal(codemodeBashSummary(JSON.stringify({ command: "cd /tmp && npm test" })), "· cd · npm test");
+	for (const args of ['{"command":"# Intent: incomplete...', '{"command":null}', '']) {
+		assert.equal(codemodeBashSummary(args), args);
+	}
 });
 
 test("首行 # 意图 注释优先当标题（前缀不显示）", () => {
