@@ -57,10 +57,12 @@ test("sections flow down the left rail before moving to the right without packin
 	const shorter = headings(156, 22);
 	assert.deepEqual(shorter.map(({ name }) => name), order);
 	assert.equal(shorter[0].col, shorter[1].col);
-	assert.equal(shorter[2].col, shorter[3].col);
-	assert.ok(shorter[2].col > shorter[1].col);
-	assert.ok(renderStartupResources(156, resources, theme, undefined, 22).map(plain)
-		.every((line) => !/• skill-\d+ +• skill-/.test(line)));
+	assert.equal(shorter[2].col, shorter[1].col);
+	assert.ok(shorter[3].col > shorter[2].col);
+	const rows = renderStartupResources(156, resources, theme, undefined, 22).map(plain);
+	assert.ok(rows.some((line) => line.search(/• skill-1\b/) === shorter[2].col + 2));
+	assert.ok(rows.some((line) => line.indexOf("• skill-14") === shorter[3].col + 2));
+	assert.doesNotMatch(rows.join("\n"), /\+\d+ more/);
 });
 
 test("wide windows keep a stable left inset and a compact gap between resource rails", () => {
@@ -148,6 +150,28 @@ test("startup uses the available rows and counts hidden entries without clipping
 		assert.ok(markers.length > 0);
 		assert.deepEqual(markers.sort(), expected.filter(Boolean).sort());
 	}
+});
+
+test("a short 110-column welcome fills the left rail and packs 33 skills before hiding any", () => {
+	const skills = ["arena", "bro", "code-review", "codebase-design", "correct", "create-verification-skill", "domain-modeling",
+		...Array.from({ length: 26 }, (_, i) => `skill-${i + 8}`)];
+	const resources = {
+		Context: [".pi/agent/AGENTS.md"],
+		Skills: skills,
+		Extensions: ["done-bell.ts", "@estebanforge/pi-rtk-optimizer", "feynmannoy/ffill:guard", "feynmannoy/ffill:subagent", "feynmannoy/ffill:ui", "feynmannoy/ffill:web-tools"],
+	};
+	const hint = "ctrl+o · full resources and shortcuts";
+	const rows = renderStartupResources(110, resources, theme, hint, 22).map(plain);
+	const left = rows[0].indexOf("[Context]");
+	const right = rows.find((line) => line.includes("[Extensions]"))!.indexOf("[Extensions]");
+	assert.ok(right > left);
+	assert.equal(rows.find((line) => line.includes("[Skills]"))!.indexOf("[Skills]"), left);
+	assert.ok(rows.some((line) => (line.slice(left, right).match(/• /g) ?? []).length === 2));
+	assert.ok(rows.some((line) => line.slice(right).includes("• skill-")));
+	assert.ok(rows.length <= 22 && rows.every((line) => visibleWidth(line) <= 110));
+	assert.doesNotMatch(rows.join("\n"), /\+\d+ more/);
+	for (const name of skills.slice(7)) assert.match(rows.join("\n"), new RegExp(`\\b${name}\\b`));
+	assert.match(rows.join("\n"), /– web-tools/);
 });
 
 test("folding extensions keeps a package's entries stacked and reports raw hidden entries", () => {

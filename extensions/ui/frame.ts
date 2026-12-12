@@ -17,14 +17,26 @@ import {
 } from "@earendil-works/pi-tui";
 
 export type FrameStatus = "running" | "success" | "error";
-const SKILL_TOKEN = "thinkingHigh"; // Pi 内置主题中的紫色。
-/** 自定义色调：灰绿色，和状态行里的 `⠋ 2/3 sub` 同一支颜色。 */
-const SUBAGENT_TONE = { dark: rgbColor(122, 170, 146), light: rgbColor(74, 118, 97) } as const;
-export type FrameToken = "success" | "error" | "warning" | "dim" | "muted" | typeof SKILL_TOKEN | "subagent";
+const frameColors = {
+	dark: {
+		border: rgbColor(104, 123, 143), indicator: rgbColor(196, 214, 223),
+		lookup: rgbColor(185, 208, 232), change: rgbColor(219, 203, 184), execute: rgbColor(199, 207, 215),
+		subagent: rgbColor(122, 170, 146),
+	},
+	light: {
+		border: rgbColor(104, 123, 141), indicator: rgbColor(64, 85, 107),
+		lookup: rgbColor(56, 85, 119), change: rgbColor(101, 77, 56), execute: rgbColor(75, 85, 99),
+		subagent: rgbColor(74, 118, 97),
+	},
+} as const;
+type FrameColor = keyof typeof frameColors.dark;
+type ToolGroup = "lookup" | "change" | "execute";
+export type FrameToken = "success" | "error" | "warning" | "dim" | "muted" | FrameColor;
+const spinnerFrames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 export interface FrameTheme {
-	/** 只接受主题自带的 token；`subagent` 走 style()，不经过这里。 */
-	fg(token: Exclude<FrameToken, "subagent">, text: string): string;
+	/** 自定义色调走 style()，不经过这里。 */
+	fg(token: Exclude<FrameToken, FrameColor>, text: string): string;
 	bold(text: string): string;
 	/** 自定义 RGB 需要 style；老主题接口没提供时降级为无色。 */
 	style?(text: string, options: { fg: ReturnType<typeof rgbColor> }): string;
@@ -35,7 +47,8 @@ export interface FrameState {
 	/** 标题主体，例如 `bash  npm test`。 */
 	title: string;
 	status: FrameStatus;
-	isSkillRead?: boolean;
+	toolLabel?: { name: string; group: ToolGroup };
+	spinnerTick?: number;
 	/** 右上角徽标，例如耗时 `0.4s`。 */
 	badge?: string;
 	/** 折叠时唯一可见的那一行。 */
@@ -73,17 +86,20 @@ export function isExpanded(state: FrameState): boolean {
 }
 
 function borderToken(state: FrameState): FrameToken {
+	if (state.toolLabel) return "border";
 	if (state.tone === "subagent") return "subagent";
 	if (state.status === "error") return "error";
 	if (state.status === "running") return "warning";
 	return "success";
 }
 
-/** 边框左侧状态点：运行中空心、完成实心对勾、失败叉。 */
-function statusDot(status: FrameStatus): string {
-	if (status === "error") return "✖";
-	if (status === "running") return "◐";
-	return "✔";
+function statusDot(state: FrameState): string {
+	if (state.toolLabel) {
+		if (state.status === "running") return spinnerFrames[(state.spinnerTick ?? 0) % spinnerFrames.length];
+		return state.status === "error" ? "×" : "✓";
+	}
+	if (state.status === "error") return "✖";
+	return state.status === "running" ? "◐" : "✔";
 }
 
 /** 主题里已经确认不存在的 token（按 theme 对象分开记，换主题会重新试）。 */
@@ -100,11 +116,8 @@ function paint(theme: FrameTheme, token: FrameToken, text: string): string {
 	const missing = missingTokens.get(theme);
 	if (missing?.has(token)) return text;
 	try {
-		if (token === "subagent") {
-			if (!theme.style) return text;
-			return theme.style(text, { fg: SUBAGENT_TONE[theme.appearance ?? "dark"] });
-		}
-		return theme.fg(token, text);
+		const color = frameColors[theme.appearance ?? "dark"][token as FrameColor];
+		return color ? (theme.style?.(text, { fg: color }) ?? text) : theme.fg(token as Exclude<FrameToken, FrameColor>, text);
 	} catch {
 		// 只有"主题没有这个 token"会走到这里；其它异常也一并降级，总比崩屏好。
 		if (missing) missing.add(token);
@@ -113,10 +126,18 @@ function paint(theme: FrameTheme, token: FrameToken, text: string): string {
 	}
 }
 
+function paintTitle(state: FrameState, theme: FrameTheme, title: string): string {
+	const label = state.toolLabel;
+	if (!label) return theme.bold(title);
+	return paint(theme, label.group, theme.bold(title.slice(0, label.name.length))) + title.slice(label.name.length);
+}
+
 /** 顶边：`╭─ ● 标题 ───── 0.4s ─╮`，总宽精确等于 inner。 */
 function topLine(state: FrameState, inner: number, theme: FrameTheme, token: FrameToken): string {
 	// ⚠ 紧跟状态点：提醒这一步抢了别人画好的渲染器。
-	const prefix = `╭─ ${statusDot(state.status)} ${state.conflict ? "⚠ " : ""}`;
+	const dot = statusDot(state);
+	const conflict = state.conflict ? "⚠ " : "";
+	const prefix = `╭─ ${dot} ${conflict}`;
 	const trailing = "─╮";
 	// 固定开销：前缀 + 标题后一个空格 + 至少一个 ─ + 结尾
 	const overhead = visibleWidth(prefix) + 1 + visibleWidth(trailing);
@@ -135,7 +156,9 @@ function topLine(state: FrameState, inner: number, theme: FrameTheme, token: Fra
 		inner - visibleWidth(prefix) - visibleWidth(title) - 1 - visibleWidth(badge) - visibleWidth(trailing),
 	);
 
-	return paint(theme, token, prefix + theme.bold(title) + " " + "─".repeat(fill) + badge + trailing);
+	if (!state.toolLabel) return paint(theme, token, prefix + paintTitle(state, theme, title) + " " + "─".repeat(fill) + badge + trailing);
+	return paint(theme, token, "╭─ ") + paint(theme, "indicator", dot) + " " + conflict + paintTitle(state, theme, title)
+		+ " " + paint(theme, token, "─".repeat(fill)) + (badge ? paint(theme, "muted", badge) : "") + paint(theme, token, trailing);
 }
 
 /** 内容行：`│ 正文 │`，正文补齐到 contentWidth。 */
@@ -153,8 +176,10 @@ function separatorLine(inner: number, theme: FrameTheme, token: FrameToken): str
 }
 
 /** 太窄时退回一行纯文本，绝不溢出。 */
-function fallbackLines(state: FrameState, width: number): string[] {
-	return [truncateToWidth(`${statusDot(state.status)} ${state.title}`, width, ELLIPSIS, true)];
+function fallbackLines(state: FrameState, theme: FrameTheme, width: number): string[] {
+	const dot = statusDot(state);
+	const title = state.toolLabel ? paint(theme, "indicator", dot) + " " + paintTitle(state, theme, state.title) : `${dot} ${state.title}`;
+	return [truncateToWidth(title, width, ELLIPSIS, true)];
 }
 
 /**
@@ -183,17 +208,17 @@ export class StepFrame implements Component {
 		this.scriptHintRow = undefined;
 		const inner = width - this.pad * 2;
 		const framed = inner >= MIN_INNER;
-		if (!framed && !this.nativeContent) return this.role === "head" ? fallbackLines(this.state, width) : [];
-
 		const theme = this.theme;
-		const token = this.state.isSkillRead ? SKILL_TOKEN : borderToken(this.state);
+		if (!framed && !this.nativeContent) return this.role === "head" ? fallbackLines(this.state, theme, width) : [];
+
+		const token = borderToken(this.state);
 		const contentWidth = framed ? inner - 4 : Math.max(width, 1);
 		const inset = " ".repeat(this.pad);
 		const lines: string[] = [];
 		// 每行内容恰好 inner 宽，两侧各留 pad，总宽等于终端宽度。
 		const push = (line: string) => lines.push(inset + line + inset);
 		const pushBody = (text: string, bodyToken = token) => {
-			if (framed) push(bodyLine(text, inner, theme, this.state.isSkillRead ? token : bodyToken, contentWidth));
+			if (framed) push(bodyLine(text, inner, theme, this.state.toolLabel ? token : bodyToken, contentWidth));
 			else lines.push(truncateToWidth(text, width, ELLIPSIS));
 		};
 		const expanded = isExpanded(this.state);
@@ -205,7 +230,7 @@ export class StepFrame implements Component {
 			let nativeLines = this.nativeContent.render(contentWidth);
 			if (this.role === "head") {
 				if (framed) push(topLine(this.state, inner, theme, token));
-				else lines.push(...fallbackLines(this.state, width));
+				else lines.push(...fallbackLines(this.state, theme, width));
 				// Keep native diagnostics, but don't repeat the plain native heading.
 				if (stripVTControlCharacters(nativeLines[0] ?? "").trim() === this.state.title) {
 					nativeLines = nativeLines.slice(1);

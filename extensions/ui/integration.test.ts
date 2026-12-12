@@ -5,13 +5,17 @@
  * renderShell="self" 生效、两个槽位拼成一个闭合框、宽度不溢出、点击能穿过容器。
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { ToolExecutionComponent, initTheme } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { styleText, visibleWidth } from "@earendil-works/pi-tui";
 import { registerStepFrames } from "./step-frames.ts";
 
 initTheme("dark", false);
+
+const shutdowns: Array<() => void> = [];
+afterEach(() => shutdowns.splice(0).forEach((shutdown) => shutdown()));
 
 interface CapturedRenderers {
 	renderShell?: string;
@@ -43,6 +47,9 @@ function captureRenderers(
 			captured = resolver(toolName, () => ({ ...base, name: toolName, label: toolName }));
 		},
 		registerMarkdownTransformer() {},
+		on(event: string, fn: () => void) {
+			if (event === "session_shutdown") shutdowns.push(fn);
+		},
 	} as never);
 	assert.ok(captured, "扩展没有注册出任何东西");
 	return captured;
@@ -50,14 +57,14 @@ function captureRenderers(
 
 const noopUi = { requestRender() {} };
 
-function makeComponent(renderers: CapturedRenderers, cwd = "/tmp") {
+function makeComponent(renderers: CapturedRenderers, cwd = "/tmp", ui = noopUi) {
 	return new ToolExecutionComponent(
 		"bash",
 		"call-1",
 		{ command: "npm test" },
 		{ outputPad: 1 },
 		renderers as never,
-		noopUi as never,
+		ui as never,
 		cwd,
 	);
 }
@@ -91,6 +98,7 @@ function captureTransformer(): (markdown: string, info: { messageType: string })
 	let transformer: ((markdown: string, info: { messageType: string }) => string) | undefined;
 	registerStepFrames({
 		registerToolRenderer() {},
+		on() {},
 		registerMarkdownTransformer(fn: (markdown: string, info: { messageType: string }) => string) {
 			transformer = fn;
 		},
@@ -117,17 +125,31 @@ test("扩展注册的是 self shell，且两个槽位都在", () => {
 	assert.equal(typeof renderers.renderResult, "function");
 });
 
-test("运行中：pi 的容器渲染出闭合的黄色框", () => {
-	const component = makeComponent(captureRenderers());
+test("运行时真实 Pi 容器刷新转圈，完成和关闭后停止请求重绘", async () => {
+	let redraws = 0;
+	const component = makeComponent(captureRenderers(), "/tmp", { requestRender: () => { redraws++; } });
+	const rows = () => component.render(80).filter((line) => line.trim());
 	component.markExecutionStarted();
-	const lines = component.render(80).filter((line) => line.trim() !== "");
-
-	assert.ok(lines.length >= 3, `行数过少: ${lines.length}`);
-	widths(component.render(80), 80);
-	assert.match(lines[0], /╭─ ◐ npm test/);
-	assert.match(lines.at(-1) ?? "", /╰─+╯/);
-	// 运行中应当是 warning 色（黄），不是成功绿
-	assert.ok(lines[0].includes("\x1b["), "边框没有着色");
+	const first = rows()[0];
+	assert.match(stripVTControlCharacters(first), /╭─ [⠋-⣿] bash npm test/);
+	assert.match(rows().at(-1) ?? "", /╰─+╯/);
+	assert.ok(first.includes("\x1b["), "边框没有着色");
+	widths(rows(), 80);
+	const started = redraws;
+	await wait(140);
+	assert.ok(redraws > started, "等待期间没有触发重绘");
+	assert.notEqual(rows()[0], first, "转圈没有改变");
+	component.updateResult({ content: [{ type: "text", text: "ok" }], isError: false }, false);
+	assert.match(stripVTControlCharacters(rows()[0]), /╭─ ✓ bash npm test/);
+	const completed = redraws;
+	await wait(140);
+	assert.equal(redraws, completed);
+	const pending = makeComponent(captureRenderers(), "/tmp", { requestRender: () => { redraws++; } });
+	pending.markExecutionStarted();
+	shutdowns.at(-1)!();
+	const closed = redraws;
+	await wait(140);
+	assert.equal(redraws, closed);
 });
 
 test("完成后：结果进入同一个框，折叠态只剩三行", () => {
@@ -141,13 +163,13 @@ test("完成后：结果进入同一个框，折叠态只剩三行", () => {
 	const lines = component.render(80).filter((line) => line.trim() !== "");
 	widths(component.render(80), 80);
 	assert.equal(lines.length, 3);
-	assert.match(lines[0], /╭─ ✔ npm test/);
+	assert.match(stripVTControlCharacters(lines[0]), /╭─ ✓ bash npm test/);
 	assert.match(lines[0], /420ms/);
 	assert.match(lines[1], /PASS a {2}\(\+1\)/);
 	assert.match(lines[2], /╰─+╯/);
 });
 
-test("读取 Skill：标题用父目录，折叠和展开都保留专用边框色", () => {
+test("读取 Skill：标题用父目录，折叠和展开与普通 read 使用同一框色", () => {
 	function renderRead(path: string) {
 		const component = new ToolExecutionComponent(
 			"read", "read-1", { path }, { outputPad: 1 },
@@ -167,15 +189,15 @@ test("读取 Skill：标题用父目录，折叠和展开都保留专用边框�
 
 	const skill = renderRead("skills/ego-browser/SKILL.md");
 	const plain = renderRead("skills/ego-browser/README.md");
-	assert.match(skill.running[0], /◐ read skill: ego-browser/);
-	assert.match(skill.collapsed[0], /✔ read skill: ego-browser/);
+	assert.match(stripVTControlCharacters(skill.running[0]), /[⠋-⣿] read skill: ego-browser/);
+	assert.match(stripVTControlCharacters(skill.collapsed[0]), /✓ read skill: ego-browser/);
 	assert.match(skill.collapsed[1], /3 lines/);
 	assert.ok(skill.expanded.some((line) => line.includes("name: not-the-folder")));
-	assert.match(plain.collapsed[0], /✔ read README.md/);
+	assert.match(stripVTControlCharacters(plain.collapsed[0]), /✓ read README.md/);
 
 	const color = skill.collapsed[0].match(/^ +(\x1b\[[\d;]+m)╭/)?.[1];
 	assert.ok(color, "Skill 边框没有着色");
-	assert.ok(!plain.collapsed[0].startsWith(` ${color}`));
+	assert.ok(plain.collapsed[0].startsWith(` ${color}`));
 	for (const lines of [skill.running, skill.collapsed, skill.expanded]) {
 		widths(lines, 80);
 		assert.ok(lines.every((line) => line.startsWith(` ${color}`)));
@@ -196,7 +218,7 @@ test("多行命令：标题压成一段，展开能看到完整命令", () => {
 	component.markExecutionStarted();
 	component.setExpanded(false);
 	const collapsed = component.render(80).filter((line) => line.trim() !== "");
-	assert.match(collapsed[0], /╭─ ◐ cd · python3 - ⟨heredoc⟩/);
+	assert.match(stripVTControlCharacters(collapsed[0]), /╭─ [⠋-⣿] bash cd · python3 - ⟨heredoc⟩/);
 	assert.equal(collapsed.length, 3);
 
 	component.setExpanded(true);
@@ -228,31 +250,83 @@ test("跑动中展开：命令只出现一次（head 不再和 tail 重复）", 
 	const lines = rendered.filter((line) => line.trim() !== "");
 	assert.equal(lines.filter((line) => /❯ npm test/.test(line)).length, 1, "命令被画了不只一次");
 	assert.equal(lines.filter((line) => /running…/.test(line)).length, 1);
-	assert.match(lines[0], /╭─ ◐ npm test/);
+	assert.match(stripVTControlCharacters(lines[0]), /╭─ [⠋-⣿] bash npm test/);
 	assert.match(lines.at(-1) ?? "", /╰─+╯/);
 });
 
-test("跑动中推来的增量结果不能让框变绿", () => {
+test("收到增量结果时继续转圈，最终结果才显示钩", () => {
 	const component = makeComponent(captureRenderers());
 	component.markExecutionStarted();
 	// pi 的行为：tool_execution_update → updateResult({...partial, isError:false}, isPartial=true)
 	component.updateResult({ content: [{ type: "text", text: "step 1/3" }], isError: false } as never, true);
 
 	const lines = component.render(80).filter((line) => line.trim() !== "");
-	assert.match(lines[0], /╭─ ◐ npm test/, "增量结果期间必须还是运行中");
-	assert.doesNotMatch(lines[0], /✔/);
+	assert.match(stripVTControlCharacters(lines[0]), /╭─ [⠋-⣿] bash npm test/, "增量结果期间必须还是运行中");
+	assert.doesNotMatch(lines[0], /✓/);
 	assert.match(lines[1], /step 1\/3/);
 	assert.match(lines.at(-1) ?? "", /╰─+╯/);
 
-	// 真正结束后才转绿
+	// 真正结束后才显示钩
 	component.updateResult(
 		{ content: [{ type: "text", text: "step 3/3 done" }], details: undefined, isError: false, durationMs: 5000 },
 		false,
 	);
-	assert.match(component.render(80).join("\n"), /╭─ ✔ npm test/);
+	assert.match(stripVTControlCharacters(component.render(80).join("\n")), /╭─ ✓ bash npm test/);
 });
 
-test("失败的结果渲染成红框", () => {
+test("深浅主题只给工具名分组，边框和状态颜色不随结果变化", () => {
+	const cases = [["read", "lookup"], ["fetch_content", "lookup"], ["web_search", "lookup"],
+		["write", "change"], ["edit", "change"], ["bash", "execute"]] as const;
+	const args = { path: "test.md", command: "npm test" };
+	for (const appearance of ["dark", "light"] as const) {
+		const theme = {
+			appearance,
+			style: (text: string, options: Parameters<typeof styleText>[1]) => styleText(text, options, "truecolor"),
+			fg: (_token: string, text: string) => text,
+			bold: (text: string) => text,
+		};
+		const rgb = (line: string, needle: string) => {
+			const at = line.indexOf(needle);
+			assert.ok(at >= 0, `找不到 ${needle}: ${line}`);
+			return [...line.slice(0, at).matchAll(/\x1b\[(38;2;\d+;\d+;\d+|39)m/g)].at(-1)?.[1];
+		};
+		const groupColors = new Map<string, string>();
+		const borderColors = new Set<string>();
+		const statusColors = new Set<string>();
+		for (const [name, group] of cases) {
+			const renderers = captureRenderers(name);
+			const ctx = { args, isPartial: true, state: {}, invalidate() {} };
+			const head = renderers.renderCall!(args, theme, ctx);
+			const running = head.render(80)[0];
+			const color = rgb(running, name);
+			assert.ok(color?.startsWith("38;2;"), name);
+			assert.equal(groupColors.get(group) ?? color, color);
+			groupColors.set(group, color!);
+			const border = rgb(running, "╭");
+			assert.ok(border?.startsWith("38;2;"));
+			borderColors.add(border!);
+			const status = rgb(running, "⠋");
+			assert.ok(status?.startsWith("38;2;"));
+			statusColors.add(status!);
+			if (name === "read" || name === "bash") {
+				assert.equal(rgb(running, name === "read" ? "test.md" : "npm test"), "39", "参数不应继承工具名的颜色");
+			}
+			for (const [isError, mark] of [[false, "✓"], [true, "×"]] as const) {
+				renderers.renderResult!({ content: [{ type: "text", text: "test" }] }, { expanded: false, isPartial: false }, theme,
+					{ ...ctx, isPartial: false, isError });
+				const completed = head.render(80)[0];
+				assert.equal(rgb(completed, "╭"), border);
+				assert.equal(rgb(completed, mark), status);
+				assert.equal(rgb(completed, name), color);
+			}
+		}
+		assert.equal(new Set(groupColors.values()).size, 3);
+		assert.equal(borderColors.size, 1);
+		assert.equal(statusColors.size, 1);
+	}
+});
+
+test("失败结果在同色框里显示叉和错误摘要", () => {
 	const component = makeComponent(captureRenderers());
 	component.markExecutionStarted();
 	component.updateResult(
@@ -261,7 +335,7 @@ test("失败的结果渲染成红框", () => {
 	);
 
 	const lines = component.render(80).filter((line) => line.trim() !== "");
-	assert.match(lines[0], /╭─ ✖ npm test/);
+	assert.match(stripVTControlCharacters(lines[0]), /╭─ × bash npm test/);
 	assert.match(lines[1], /error: exit 1/);
 });
 
@@ -306,7 +380,7 @@ test("超窄终端在折叠和展开时都只显示一次标题", () => {
 		component.setExpanded(expanded);
 		const lines = component.render(14);
 		widths(lines, 14);
-		assert.equal(lines.filter((line) => line.includes("npm test")).length, 1);
+		assert.equal(lines.filter((line) => stripVTControlCharacters(line).includes("bash npm")).length, 1);
 	}
 });
 
@@ -363,7 +437,7 @@ test("pi 自己的内置工具不标 ⚠（它们的渲染器就是默认渲染�
 	component.updateResult({ content: [{ type: "text", text: "ok" }], details: undefined, isError: false, durationMs: 5 }, false);
 
 	const lines = component.render(80).filter((line) => line.trim() !== "");
-	assert.match(lines[0], /╭─ ✔ npm test/);
+	assert.match(stripVTControlCharacters(lines[0]), /╭─ ✓ bash npm test/);
 	assert.doesNotMatch(lines.join("\n"), /⚠/);
 });
 
@@ -400,7 +474,7 @@ test("未跳过的工具都能被框住（内置 / MCP / 扩展工具 / 无渲�
 		const rendered = component.render(80);
 		widths(rendered, 80);
 		const lines = rendered.filter((line) => line.trim() !== "");
-		assert.match(lines[0], /╭─ ✔ /, `${name} 的框头不对：${lines[0]}`);
+		assert.match(stripVTControlCharacters(lines[0]), /╭─ [✓✔] /, `${name} 的框头不对：${lines[0]}`);
 		assert.match(lines.at(-1) ?? "", /╰─+╯/, `${name} 的框没闭上`);
 		if (name === "web_search" || name === "fetch_content") assert.doesNotMatch(lines.join("\n"), /⚠/);
 	}
@@ -433,13 +507,13 @@ test("codemode 套框后保留 Pi 的脚本、增量子调用、费用、计时�
 	const render = () => stripVTControlCharacters(component.render(80).join("\n"));
 	component.markExecutionStarted();
 	try {
-		assert.match(render(), /╭─ ◐ codemode/);
+		assert.match(render(), /╭─ [⠋-⣿] codemode/);
 		assert.match(render(), /tools\.read/);
 		assert.match(render(), /\+5 lines · click to expand script/);
 		assert.doesNotMatch(render(), /return file/);
 		assert.match(render(), /╰─+╯/);
 		component.updateResult({ content: [], details: { calls: [call] }, isError: false }, true);
-		assert.match(render(), /╭─ ◐ codemode/);
+		assert.match(render(), /╭─ [⠋-⣿] codemode/);
 		assert.match(render(), /… read README\.md/);
 		assert.match(render(), /Elapsed/);
 	} finally {
@@ -459,7 +533,7 @@ test("codemode 套框后保留 Pi 的脚本、增量子调用、费用、计时�
 	}
 	widths(component.render(80), 80);
 	const collapsed = render();
-	assert.match(collapsed, /╭─ ✖ codemode/);
+	assert.match(collapsed, /╭─ × codemode/);
 	assert.match(collapsed, /✗ read README\.md 40ms \$0\.02/);
 	assert.match(collapsed, /Took 0\.4s/);
 	assert.match(collapsed, /Script error: read failed/);

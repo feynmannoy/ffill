@@ -2,7 +2,7 @@
  * Step Frames — 把每次工具调用画成一个圆角框。
  *
  * 只走渲染层：不注册工具、不发消息、不改 system prompt，模型看到的内容与原生完全一致。
- *   运行中 = 黄框，成功 = 绿框，失败 = 红框。读取 Skill 用紫框，状态仍由图标区分。
+ *   常用工具使用单色框，以工具名区分类型，以转圈、勾、叉区分状态。
  *   折叠 = 只留标题 + 一行摘要；展开 = 完整输出。
  *   单击任意行切换折叠；键盘走 pi 自带的 Ctrl+O。
  *
@@ -17,6 +17,11 @@ import { codemodeBashSummary, commandFor, formatDuration, skillReadName, stepTit
 
 /** 行内共享状态里用来标记"已初始化"的私有字段。 */
 const INITIALIZED = "__stepFrame";
+const toolGroups = new Map<string, NonNullable<FrameState["toolLabel"]>["group"]>([
+	["read", "lookup"], ["fetch_content", "lookup"], ["web_search", "lookup"],
+	["websearch", "lookup"], ["websearch_search", "lookup"], ["get_search_content", "lookup"], ["source_check", "lookup"],
+	["write", "change"], ["edit", "change"], ["bash", "execute"], ["codemode", "execute"],
+]);
 
 /** subagent 扩展把"打开面板的键"放在这个 Symbol 上，框头顺带提示一下。 */
 const SUBAGENT_PANEL_HINT = Symbol.for("ffill.subagent.panel.v1");
@@ -40,8 +45,10 @@ function rowState(ctx: Parameters<RenderCall>[2], toolName: string, args: unknow
 
 	// 参数会流式到达，标题和样式每次重算；折叠覆盖和结果状态保留。
 	const skillName = skillReadName(toolName, args);
-	state.isSkillRead = skillName !== undefined;
-	const baseTitle = skillName ? `read skill: ${skillName}` : stepTitle(toolName, args);
+	const group = toolGroups.get(toolName);
+	state.toolLabel = group ? { name: toolName, group } : undefined;
+	const summary = skillName ? `read skill: ${skillName}` : stepTitle(toolName, args);
+	const baseTitle = toolName === "bash" && !/^bash(?:\s|$)/.test(summary) ? `bash ${summary}` : summary;
 	const hint = toolName === "subagent" ? panelHint() : "";
 	state.tone = toolName === "subagent" ? "subagent" : undefined;
 	state.title = hint ? `${baseTitle} · ${hint}` : baseTitle;
@@ -59,6 +66,32 @@ function rowState(ctx: Parameters<RenderCall>[2], toolName: string, args: unknow
 export function registerStepFrames(pi: ExtensionAPI) {
 	// 只在加载时读一次：渲染热路径里不碰文件。
 	const config = loadConfig();
+	const running = new Set<FrameState>();
+	let animation: ReturnType<typeof setInterval> | undefined;
+	const stop = () => {
+		clearInterval(animation);
+		animation = undefined;
+		running.clear();
+	};
+	pi.on("agent_end", stop);
+	pi.on("session_shutdown", stop);
+
+	// One clock for concurrent calls; no redraws after the last call finishes.
+	const animate = (state: FrameState, partial: boolean) => {
+		if (!state.toolLabel) return;
+		if (!partial) {
+			running.delete(state);
+			if (!running.size) stop();
+			return;
+		}
+		running.add(state);
+		animation ??= setInterval(() => {
+			for (const row of running) {
+				row.spinnerTick = (row.spinnerTick ?? 0) + 1;
+				row.invalidate();
+			}
+		}, 100).unref();
+	};
 
 	pi.registerToolRenderer((_toolName, next) => {
 		const base = next();
@@ -73,6 +106,7 @@ export function registerStepFrames(pi: ExtensionAPI) {
 				renderShell: "self",
 				renderCall(args, theme, ctx) {
 					const state = rowState(ctx, _toolName, args);
+					animate(state, ctx.isPartial === true);
 					const lastComponent = ctx.lastComponent instanceof StepFrame ? ctx.lastComponent.nativeContent : undefined;
 					state.codemode ??= {};
 					// The wrapper owns the script preview; let Pi handle highlighting and wrapping.
@@ -81,6 +115,7 @@ export function registerStepFrames(pi: ExtensionAPI) {
 				},
 				renderResult(result, options, theme, ctx) {
 					const state = rowState(ctx, _toolName, ctx.args);
+					animate(state, ctx.isPartial === true);
 					const lastComponent = ctx.lastComponent instanceof StepFrame ? ctx.lastComponent.nativeContent : undefined;
 					const expanded = state.codemode?.resultExpanded ?? options.expanded;
 					const details = result.details as { calls?: Array<{ name?: string; args?: string }> } | undefined;
@@ -106,11 +141,13 @@ export function registerStepFrames(pi: ExtensionAPI) {
 			renderShell: "self",
 			renderCall(args, theme, ctx) {
 				const state = rowState(ctx, _toolName, args);
+				animate(state, ctx.isPartial === true);
 				state.conflict = conflict;
 				return new StepFrame(state, theme, "head", ctx.outputPad ?? 1);
 			},
 			renderResult(result, options, theme, ctx) {
 				const state = rowState(ctx, _toolName, ctx.args);
+				animate(state, ctx.isPartial === true);
 				state.conflict = conflict;
 				const outcome = summarizeOutcome(result, _toolName);
 				// 结果槽只拿到 { content, details }，isError 只在渲染上下文里。

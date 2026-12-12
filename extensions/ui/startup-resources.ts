@@ -40,8 +40,9 @@ function bulletList(items: readonly string[], width: number, theme: StartupTheme
 	const inset = width >= 12 ? "  " : "";
 	const listWidth = width - inset.length;
 	const bullet = listWidth >= 4 ? "• " : "";
-	const single = items.flatMap((item) => wrapTextWithAnsi(item, listWidth - bullet.length)
-		.map((line, i) => inset + theme.fg("muted", (i ? " ".repeat(bullet.length) : bullet) + line)));
+	const wrap = (item: string, area: number) => wrapTextWithAnsi(item, area - bullet.length)
+		.map((line, i) => (i ? " ".repeat(bullet.length) : bullet) + line);
+	const single = items.flatMap((item) => wrap(item, listWidth).map((line) => inset + theme.fg("muted", line)));
 	if (single.length <= rowLimit || items.length < 2) return single;
 	const labels = items.map((item) => ({ text: bullet + item, width: visibleWidth(bullet + item) }));
 	let widest = 0;
@@ -50,8 +51,6 @@ function bulletList(items: readonly string[], width: number, theme: StartupTheme
 		widest = Math.max(widest, width);
 		narrowest = Math.min(narrowest, width);
 	}
-	// Every multi-column layout must leave room for at least one other label.
-	if (widest + narrowest + 2 > listWidth) return single;
 	const pack = (height: number) => {
 		const left = labels.slice(0, height);
 		const right = labels.slice(height);
@@ -64,15 +63,41 @@ function bulletList(items: readonly string[], width: number, theme: StartupTheme
 	};
 	const shortest = Math.ceil(labels.length / 2);
 	const tallest = Math.min(labels.length - 1, Math.floor(rowLimit));
-	for (let height = tallest; height >= shortest; height--) {
-		const rows = pack(height);
-		if (rows) return rows;
+	let best = single;
+	if (widest + narrowest + 2 <= listWidth) {
+		for (let height = tallest; height >= shortest; height--) {
+			const rows = pack(height);
+			if (rows) return rows;
+		}
+		for (let height = Math.max(shortest, tallest + 1); height < labels.length; height++) {
+			const rows = pack(height);
+			if (rows) {
+				best = rows;
+				break;
+			}
+		}
 	}
-	for (let height = Math.max(shortest, tallest + 1); height < labels.length; height++) {
-		const rows = pack(height);
-		if (rows) return rows;
+	// At desktop widths a rail may be too narrow for two unwrapped names.
+	// Let those names wrap inside their own list column rather than hiding them.
+	const cellWidth = Math.floor((listWidth - 2) / 2);
+	if (cellWidth < 8) return best;
+	const wrapped = items.map((item) => wrap(item, cellWidth));
+	const ends = [0];
+	for (const lines of wrapped) ends.push(ends[ends.length - 1] + lines.length);
+	const total = ends[ends.length - 1];
+	let split = 0;
+	let height = best.length;
+	for (let i = items.length - 1; i > 0; i--) {
+		const rows = Math.max(ends[i], total - ends[i]);
+		if (rows >= height) continue;
+		split = i;
+		height = rows;
+		if (rows <= rowLimit) break;
 	}
-	return single;
+	if (!split) return best;
+	const left = wrapped.slice(0, split).flat();
+	const right = wrapped.slice(split).flat();
+	return columns(left, right, blockWidth(left), 2).map((line) => inset + theme.fg("muted", line));
 }
 
 // Package entries stack under their name so a group reads top-down instead of
@@ -218,7 +243,7 @@ export function renderStartupResources(width: number, data: StartupResources, th
 	// Ties keep the earlier section in reading order.
 	const largest = active.reduce<Section | undefined>((best, key) =>
 		!best || data[key]!.length > data[best]!.length ? key : best, undefined);
-	const dual = contentWidth >= 84 && active.length > 1;
+	const dual = contentWidth >= 84 && (active.length > 1 || (active.length === 1 && Number.isFinite(maxRows)));
 	const layouts: { art: string[]; side: number; dense?: boolean }[] = [];
 	if (contentWidth >= portraitWidth) {
 		// Keep the avatar beside both rails on ordinary desktop widths, even
@@ -229,7 +254,9 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		// Leave at least 33 columns for readable resources in short windows.
 		if (preferredSide !== portraitWidth && contentWidth - portraitWidth - gap >= 33) {
 			layouts.push({ art: portrait, side: portraitWidth });
-			if (!dual) layouts.push({ art: portrait, side: portraitWidth, dense: true });
+		}
+		if (preferredSide || contentWidth - portraitWidth - gap >= 33) {
+			layouts.push({ art: portrait, side: preferredSide || portraitWidth, dense: true });
 		}
 		layouts.push({ art: portrait, side: 0, dense: true });
 	} else layouts.push({ art: [], side: 0 });
@@ -249,9 +276,8 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		const budget = Math.max(side ? logo.length + portraitTopInset : 0, maxRows - endRows - (side ? 0 : logo.length + 1));
 		let hidden = 0;
 		const bodyRows = (key: Section, area: number, limit = 0) => resourceBody(key, data[key]!, area, theme, key === compact ? limit : Infinity);
-		const column = (keys: readonly Section[], area: number) => {
+		const column = (keys: readonly Section[], area: number, rowLimit = budget) => {
 			const bodies = new Map(keys.map((key) => [key, { rows: bodyRows(key, area), hidden: 0 }]));
-			const rowLimit = budget;
 			const compose = () => resourceColumn(keys, !dense && area >= 14, theme, (key) => bodies.get(key)!.rows);
 			const full = compose();
 			if (full.length <= rowLimit) {
@@ -290,24 +316,24 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		const splitWidth = resourceWidth - resourceGap;
 		let resources: string[];
 		if (dual) {
-			const leftWidth = Math.floor(splitWidth / 2);
-			const rightWidth = splitWidth - leftWidth;
-			// Keep each section intact, and take the longest ordered prefix
-			// that fits on the left without overflowing the right.
-			const leftHeights = active.map((key) => bodyRows(key, leftWidth).length + 1);
-			const rightHeights = active.map((key) => bodyRows(key, rightWidth).length + 1);
-			const height = (rows: number[]) => rows.reduce((sum, n) => sum + n, 0) + (dense ? 0 : rows.length - 1);
-			let split = 1;
-			for (let i = active.length - 1; i >= 1; i--) {
-				if (height(leftHeights.slice(0, i)) > budget) continue;
-				if (height(rightHeights.slice(i)) <= budget) {
-					split = i;
-					break;
-				}
-				split = Math.max(split, i);
+			const railWidth = Math.floor(splitWidth / 2);
+			let left: string[];
+			let right: string[];
+			if (!Number.isFinite(budget)) {
+				left = column(active.slice(0, -1), railWidth);
+				right = column(active.slice(-1), railWidth);
+			} else {
+				// Flow rows, not whole sections: a long list can use the bottom
+				// of the left rail and continue at the top of the right rail.
+				const rows = column(active, railWidth, budget * 2);
+				let split = Math.min(budget, rows.length);
+				while (split > 0 && split < rows.length && rows.length - split < budget
+					&& /^(?:\[[^\]]+\]|Local|Packages|Source paths)$/.test(stripVTControlCharacters(rows[split - 1]).trim())) split--;
+				left = rows.slice(0, split);
+				right = rows.slice(split);
+				while (left.length && !left[left.length - 1]) left.pop();
+				while (right.length && !right[0]) right.shift();
 			}
-			const left = column(active.slice(0, split), leftWidth);
-			const right = column(active.slice(split), rightWidth);
 			// Use allocated widths for wrapping, but actual widths for placement.
 			// Keep the rails together; a wide terminal can leave space on the right.
 			const usedLeft = blockWidth(left);
