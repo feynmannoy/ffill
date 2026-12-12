@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-const sections = ["Context", "Skills", "Prompts", "Extensions"] as const;
+const sections = ["Context", "Prompts", "Skills", "Extensions"] as const;
 type Section = typeof sections[number];
 export type StartupResources = Partial<Record<Section, string[]>>;
 type StartupTheme = Pick<Theme, "fg">;
@@ -28,7 +28,6 @@ const portrait = [
 const portraitWidth = Math.max(...portrait.map(visibleWidth));
 const gap = 4;
 const resourceGap = 2;
-const manySkillsThreshold = 12;
 
 function center(text: string, width: number): string {
 	const line = truncateToWidth(text, width);
@@ -36,14 +35,14 @@ function center(text: string, width: number): string {
 }
 
 // Fill a column down to its row allowance before starting the next one.
-// A zero allowance asks for the densest layout that keeps all names intact.
-function bulletList(items: readonly string[], width: number, theme: StartupTheme, rowLimit: number, grid = true): string[] {
+// A zero allowance asks for the shortest two-column layout that fits the names.
+function bulletList(items: readonly string[], width: number, theme: StartupTheme, rowLimit: number): string[] {
 	const inset = width >= 12 ? "  " : "";
 	const listWidth = width - inset.length;
 	const bullet = listWidth >= 4 ? "• " : "";
 	const single = items.flatMap((item) => wrapTextWithAnsi(item, listWidth - bullet.length)
 		.map((line, i) => inset + theme.fg("muted", (i ? " ".repeat(bullet.length) : bullet) + line)));
-	if (!grid || single.length <= rowLimit || items.length < 2) return single;
+	if (single.length <= rowLimit || items.length < 2) return single;
 	const labels = items.map((item) => ({ text: bullet + item, width: visibleWidth(bullet + item) }));
 	let widest = 0;
 	let narrowest = Infinity;
@@ -54,23 +53,16 @@ function bulletList(items: readonly string[], width: number, theme: StartupTheme
 	// Every multi-column layout must leave room for at least one other label.
 	if (widest + narrowest + 2 > listWidth) return single;
 	const pack = (height: number) => {
-		const count = Math.ceil(labels.length / height);
-		const widths = Array<number>(count).fill(0);
-		for (const [i, label] of labels.entries()) {
-			const col = Math.floor(i / height);
-			widths[col] = Math.max(widths[col], label.width);
-		}
-		const spacing = Math.min(5, Math.floor((listWidth - widths.reduce((sum, w) => sum + w, 0)) / (count - 1)));
+		const left = labels.slice(0, height);
+		const right = labels.slice(height);
+		const leftWidth = left.reduce((max, label) => Math.max(max, label.width), 0);
+		const rightWidth = right.reduce((max, label) => Math.max(max, label.width), 0);
+		const spacing = Math.min(5, listWidth - leftWidth - rightWidth);
 		if (spacing < 2) return;
-		return Array.from({ length: height }, (_, row) => {
-			const cells = widths.map((w, col) => {
-				const label = labels[col * height + row];
-				return label ? label.text + " ".repeat(w - label.width) : "";
-			});
-			return inset + theme.fg("muted", cells.join(" ".repeat(spacing)).trimEnd());
-		});
+		return left.map(({ text, width }, i) => inset + theme.fg("muted", right[i]
+			? text + " ".repeat(leftWidth - width + spacing) + right[i].text : text));
 	};
-	const shortest = Math.ceil(labels.length / 3);
+	const shortest = Math.ceil(labels.length / 2);
 	const tallest = Math.min(labels.length - 1, Math.floor(rowLimit));
 	for (let height = tallest; height >= shortest; height--) {
 		const rows = pack(height);
@@ -151,9 +143,9 @@ function extensions(items: readonly string[], width: number, theme: StartupTheme
 		{ title: "Packages", count: packages.size, rows: packageRows },
 		{ title: "Source paths", count: paths.length, rows: (limit: number) => bulletList(paths, width, theme, limit) },
 	].filter((group) => group.count > 0);
-	const minimum = groups.map((group) => group.rows(0));
+	const minimum = groups.map((group) => group.rows(rowLimit === Infinity ? Infinity : 0));
 	const headings = width >= 14 ? Math.max(0, groups.length * 2 - 1) : 0;
-	let spare = Math.max(0, rowLimit - headings - minimum.reduce((sum, rows) => sum + rows.length, 0));
+	let spare = rowLimit === Infinity ? 0 : Math.max(0, rowLimit - headings - minimum.reduce((sum, rows) => sum + rows.length, 0));
 	return groups.flatMap(({ title, rows: renderRows }, i) => {
 		const rows = spare ? renderRows(minimum[i].length + spare) : minimum[i];
 		spare -= rows.length - minimum[i].length;
@@ -165,8 +157,8 @@ function extensions(items: readonly string[], width: number, theme: StartupTheme
 	});
 }
 
-function resourceBody(key: Section, items: readonly string[], width: number, theme: StartupTheme, rowLimit = 0): string[] {
-	return key === "Extensions" ? extensions(items, width, theme, rowLimit) : bulletList(items, width, theme, rowLimit, key !== "Context");
+function resourceBody(key: Section, items: readonly string[], width: number, theme: StartupTheme, rowLimit = Infinity): string[] {
+	return key === "Extensions" ? extensions(items, width, theme, rowLimit) : bulletList(items, width, theme, rowLimit);
 }
 
 function resourceColumn(keys: readonly Section[], spaced: boolean, theme: StartupTheme, body: (key: Section) => string[]): string[] {
@@ -180,7 +172,7 @@ type ResourceBody = { rows: string[]; hidden: number };
 function extensionPrefix(items: readonly string[], capacity: number): number {
 	// A rendered list item may represent many entries from the same package.
 	// Count distinct display items to rule out prefixes that cannot fit even
-	// with three mini-columns and no headings, without rebuilding each one.
+	// with two columns and no headings, without rebuilding each one.
 	const packages = new Set<string>();
 	let count = 0;
 	for (const [i, item] of items.entries()) {
@@ -192,11 +184,11 @@ function extensionPrefix(items: readonly string[], capacity: number): number {
 	return items.length;
 }
 
-function fitResourceBody(key: Section, items: string[], width: number, limit: number, theme: StartupTheme): ResourceBody {
-	const capacity = (limit - 1) * 3; // Reserve one row for the hidden-count marker.
+function fitResourceBody(key: Section, items: string[], width: number, limit: number, theme: StartupTheme, compact: boolean): ResourceBody {
+	const capacity = (limit - 1) * (compact ? 2 : 1); // Reserve one row for the hidden-count marker.
 	const upperBound = key === "Extensions" ? extensionPrefix(items, capacity) : capacity;
 	for (let shown = Math.min(items.length - 1, upperBound); shown >= 0; shown--) {
-		const rows = resourceBody(key, items.slice(0, shown), width, theme, limit - 1);
+		const rows = resourceBody(key, items.slice(0, shown), width, theme, compact ? limit - 1 : Infinity);
 		if (rows.length < limit) {
 			const indent = width >= 12 ? "  " : "";
 			const hidden = items.length - shown;
@@ -223,12 +215,10 @@ export function renderStartupResources(width: number, data: StartupResources, th
 	const inset = width >= portraitWidth ? Math.min(2, Math.floor((width - portraitWidth) / 2)) : width >= 16 ? 2 : 0;
 	const contentWidth = width - inset * 2;
 	const active = sections.filter((key) => data[key]?.length);
-	const manySkills = (data.Skills?.length ?? 0) > manySkillsThreshold;
-	const dedicatedSkills = manySkills && contentWidth >= 84 && active.length > 1;
-	const leftBase = dedicatedSkills ? ["Skills"] as const : active.filter((key) => key === "Context" || key === "Skills");
-	const rightBase = active.filter((key) => key === "Extensions" || (dedicatedSkills && key === "Context"));
-	const hasPrompts = active.includes("Prompts");
-	const dual = contentWidth >= 84 && leftBase.length > 0 && (rightBase.length > 0 || hasPrompts);
+	// Ties keep the earlier section in reading order.
+	const largest = active.reduce<Section | undefined>((best, key) =>
+		!best || data[key]!.length > data[best]!.length ? key : best, undefined);
+	const dual = contentWidth >= 84 && active.length > 1;
 	const layouts: { art: string[]; side: number; dense?: boolean }[] = [];
 	if (contentWidth >= portraitWidth) {
 		// Keep the avatar beside both rails on ordinary desktop widths, even
@@ -244,7 +234,7 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		layouts.push({ art: portrait, side: 0, dense: true });
 	} else layouts.push({ art: [], side: 0 });
 
-	const render = ({ art, side, dense }: typeof layouts[number], fold: boolean) => {
+	const render = ({ art, side, dense }: typeof layouts[number], compact?: Section, fold = false) => {
 		const logoWidth = side || contentWidth;
 		const offset = " ".repeat(Math.floor((logoWidth - blockWidth(art)) / 2));
 		const logo = art.length ? [
@@ -258,30 +248,27 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		const portraitTopInset = 1;
 		const budget = Math.max(side ? logo.length + portraitTopInset : 0, maxRows - endRows - (side ? 0 : logo.length + 1));
 		let hidden = 0;
-		const column = (keys: readonly Section[], area: number, rowLimit = budget) => {
-			const bodies = new Map(keys.map((key) => [key, { rows: resourceBody(key, data[key]!, area, theme), hidden: 0 }]));
+		const bodyRows = (key: Section, area: number, limit = 0) => resourceBody(key, data[key]!, area, theme, key === compact ? limit : Infinity);
+		const column = (keys: readonly Section[], area: number) => {
+			const bodies = new Map(keys.map((key) => [key, { rows: bodyRows(key, area), hidden: 0 }]));
+			const rowLimit = budget;
 			const compose = () => resourceColumn(keys, !dense && area >= 14, theme, (key) => bodies.get(key)!.rows);
 			const full = compose();
 			if (full.length <= rowLimit) {
-				let spare = rowLimit - full.length;
-				for (const key of keys) {
-					if (!spare) break;
-					const body = bodies.get(key)!;
-					const rows = resourceBody(key, data[key]!, area, theme, body.rows.length + spare);
-					spare -= rows.length - body.rows.length;
-					bodies.set(key, { rows, hidden: 0 });
-				}
+				if (!compact || !bodies.has(compact)) return full;
+				const body = bodies.get(compact)!;
+				body.rows = bodyRows(compact, area, body.rows.length + rowLimit - full.length);
 				return compose();
 			}
 			if (!fold) return full;
-			const foldable = keys.filter((key) => key === "Skills" || key === "Extensions");
+			const foldable = keys.filter((key) => key === "Skills" || key === "Extensions" || key === compact);
 			if (!foldable.length) return full;
 			const fixedRows = full.length - foldable.reduce((sum, key) => sum + bodies.get(key)!.rows.length, 0);
 			let remaining = rowLimit - fixedRows;
 			for (const [i, key] of foldable.entries()) {
 				const limit = Math.max(1, Math.floor(remaining / (foldable.length - i)));
 				const body = bodies.get(key)!;
-				const fitted = body.rows.length <= limit ? { rows: resourceBody(key, data[key]!, area, theme, limit), hidden: 0 } : fitResourceBody(key, data[key]!, area, limit, theme);
+				const fitted = body.rows.length <= limit ? { rows: bodyRows(key, area, limit), hidden: 0 } : fitResourceBody(key, data[key]!, area, limit, theme, key === compact);
 				bodies.set(key, fitted);
 				remaining -= fitted.rows.length;
 			}
@@ -290,8 +277,8 @@ export function renderStartupResources(width: number, data: StartupResources, th
 				const body = bodies.get(key)!;
 				if (remaining > 0 && body.hidden) {
 					const limit = body.rows.length + remaining;
-					const full = resourceBody(key, data[key]!, area, theme, limit);
-					const fitted = full.length <= limit ? { rows: full, hidden: 0 } : fitResourceBody(key, data[key]!, area, limit, theme);
+					const full = bodyRows(key, area, limit);
+					const fitted = full.length <= limit ? { rows: full, hidden: 0 } : fitResourceBody(key, data[key]!, area, limit, theme, key === compact);
 					bodies.set(key, fitted);
 					remaining -= fitted.rows.length - body.rows.length;
 				}
@@ -301,34 +288,26 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		};
 		const resourceWidth = contentWidth - start;
 		const splitWidth = resourceWidth - resourceGap;
-		const halfWidth = Math.floor(splitWidth / 2);
-		const leftWidth = dedicatedSkills ? Math.max(halfWidth, Math.min(Math.floor(splitWidth * 0.58), splitWidth - 30)) : halfWidth - 2;
 		let resources: string[];
 		if (dual) {
+			const leftWidth = Math.floor(splitWidth / 2);
 			const rightWidth = splitWidth - leftWidth;
-			const leftWithPrompts = [...leftBase, "Prompts"] as const;
-			const promptArea = rightBase.length ? leftWidth : resourceWidth;
-			// Test the packed, unfolded left rail first: never hide skills just
-			// to keep prompts under them when prompts can move to the right.
-			const promptsFit = hasPrompts && resourceColumn(leftWithPrompts, !dense && promptArea >= 14, theme,
-				(key) => resourceBody(key, data[key]!, promptArea, theme)).length <= budget;
-			const leftKeys = promptsFit ? leftWithPrompts : leftBase;
-			const rightKeys = hasPrompts && !promptsFit
-				? (["Context", "Prompts", "Extensions"] as const).filter((key) => key === "Prompts" || rightBase.includes(key))
-				: rightBase;
-			const leftArea = rightKeys.length ? leftWidth : promptArea;
-			let left = column(leftKeys, leftArea);
-			let right = column(rightKeys, rightWidth);
-			const height = Math.max(left.length, right.length);
-			if (fold && height > budget) {
-				// Reuse space beside an overfull column without increasing that
-				// column's own budget and making the view scroll even farther.
-				const leftLimit = Math.max(budget, right.length);
-				const rightLimit = Math.max(budget, left.length);
-				hidden = 0;
-				left = column(leftKeys, leftArea, leftLimit);
-				right = column(rightKeys, rightWidth, rightLimit);
+			// Keep each section intact, and take the longest ordered prefix
+			// that fits on the left without overflowing the right.
+			const leftHeights = active.map((key) => bodyRows(key, leftWidth).length + 1);
+			const rightHeights = active.map((key) => bodyRows(key, rightWidth).length + 1);
+			const height = (rows: number[]) => rows.reduce((sum, n) => sum + n, 0) + (dense ? 0 : rows.length - 1);
+			let split = 1;
+			for (let i = active.length - 1; i >= 1; i--) {
+				if (height(leftHeights.slice(0, i)) > budget) continue;
+				if (height(rightHeights.slice(i)) <= budget) {
+					split = i;
+					break;
+				}
+				split = Math.max(split, i);
 			}
+			const left = column(active.slice(0, split), leftWidth);
+			const right = column(active.slice(split), rightWidth);
 			// Use allocated widths for wrapping, but actual widths for placement.
 			// Keep the rails together; a wide terminal can leave space on the right.
 			const usedLeft = blockWidth(left);
@@ -352,13 +331,14 @@ export function renderStartupResources(width: number, data: StartupResources, th
 		return { lines: [...lines, ...end], hidden };
 	};
 
-	// Try rearranging the full-size portrait before folding either list.
-	// Once folding is necessary, each column fits itself.
-	for (const layout of layouts) {
-		const full = render(layout, false);
-		if (full.lines.length <= maxRows) return insetLines(full.lines);
+	// Exhaust single-column layouts before allowing the largest section to pack.
+	for (const compact of [undefined, largest]) {
+		for (const layout of layouts) {
+			const full = render(layout, compact);
+			if (full.lines.length <= maxRows) return insetLines(full.lines);
+		}
 	}
-	const best = layouts.map((layout) => render(layout, true)).sort((a, b) => {
+	const best = layouts.map((layout) => render(layout, largest, true)).sort((a, b) => {
 		const overflow = (lines: string[]) => Math.max(0, lines.length - maxRows);
 		return overflow(a.lines) - overflow(b.lines) || a.hidden - b.hidden;
 	})[0];

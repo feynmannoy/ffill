@@ -36,17 +36,31 @@ test("startup layout stacks, splits resources, then puts the mark in its own col
 	}
 });
 
-test("Prompts sit below Skills when the left rail fits, with or without Extensions", () => {
-	for (const width of [58, 104, 156]) {
-		for (const resources of [data, { ...data, Extensions: [] }]) {
-			const rows = renderStartupResources(width, resources, theme).map(plain);
-			const row = (name: string) => rows.findIndex((line) => line.includes(`[${name}]`));
-			assert.ok(row("Skills") >= 0);
-			assert.ok(row("Prompts") > row("Skills"));
-			assert.equal(rows[row("Prompts")].indexOf("[Prompts]"), rows[row("Skills")].indexOf("[Skills]"));
-			if (width < 84 && resources.Extensions.length) assert.ok(row("Extensions") > row("Prompts"));
-		}
-	}
+test("sections flow down the left rail before moving to the right without packing their items", () => {
+	const resources = {
+		Context: ["~/AGENTS.md"],
+		Prompts: ["/review", "/cleanup", "/search"],
+		Skills: Array.from({ length: 14 }, (_, i) => `skill-${i + 1}`),
+		Extensions: ["ui", "guard", "web"],
+	};
+	const headings = (width: number, height: number) => renderStartupResources(width, resources, theme, undefined, height).map(plain)
+		.flatMap((line, row) => [...line.matchAll(/\[(Context|Prompts|Skills|Extensions)\]/g)].map((match) => ({ name: match[1], row, col: match.index })))
+		.sort((a, b) => a.col - b.col || a.row - b.row);
+	const order = ["Context", "Prompts", "Skills", "Extensions"];
+	const narrow = headings(58, Infinity);
+	assert.deepEqual(narrow.map(({ name }) => name), order);
+	assert.equal(new Set(narrow.map(({ col }) => col)).size, 1);
+	const tall = headings(156, Infinity);
+	assert.deepEqual(tall.map(({ name }) => name), order);
+	assert.equal(tall[0].col, tall[2].col);
+	assert.ok(tall[3].col > tall[2].col);
+	const shorter = headings(156, 22);
+	assert.deepEqual(shorter.map(({ name }) => name), order);
+	assert.equal(shorter[0].col, shorter[1].col);
+	assert.equal(shorter[2].col, shorter[3].col);
+	assert.ok(shorter[2].col > shorter[1].col);
+	assert.ok(renderStartupResources(156, resources, theme, undefined, 22).map(plain)
+		.every((line) => !/• skill-\d+ +• skill-/.test(line)));
 });
 
 test("wide windows keep a stable left inset and a compact gap between resource rails", () => {
@@ -98,21 +112,18 @@ test("welcome lists keep one column when there are enough rows", () => {
 	assert.ok(Math.abs(wider[0].indexOf("[Extensions]") - wide[0].indexOf("[Extensions]")) <= 6);
 });
 
-test("skills, prompts and extension groups fill each column before opening the next", () => {
+test("each resource type fills the first list column before opening a second, never a third", () => {
 	const items = Array.from({ length: 12 }, (_, i) => `item${String(i + 1).padStart(2, "0")}`);
-	for (const [key, prefix] of [["Skills", ""], ["Prompts", "/"], ["Extensions", ""], ["Extensions", "@x/"], ["Extensions", "~/"]] as const) {
+	for (const [key, prefix] of [["Context", "~/"], ["Skills", ""], ["Prompts", "/"], ["Extensions", ""], ["Extensions", "@x/"], ["Extensions", "~/"]] as const) {
 		const resources = { [key]: items.map((item) => prefix + item) };
 		const overhead = key === "Extensions" ? 19 : 18;
 		const itemRows = (space: number, width = 60) => renderStartupResources(width, resources, theme, undefined, overhead + space).map(plain).filter((line) => line.includes("•"));
 		const names = (line: string) => line.match(/item\d+/g);
 		assert.deepEqual(itemRows(12).map(names), items.map((item) => [item]));
 		assert.deepEqual(itemRows(7).map(names), items.slice(0, 7).map((item, i) => [item, ...items.slice(i + 7, i + 8)]));
-		assert.deepEqual(itemRows(5).map(names), items.slice(0, 5).map((item, i) => [item, items[i + 5], ...items.slice(i + 10, i + 11)]));
+		assert.deepEqual(itemRows(6).map(names), items.slice(0, 6).map((item, i) => [item, items[i + 6]]));
+		assert.ok(itemRows(5).every((line) => (names(line)?.length ?? 0) <= 2));
 	}
-	const resources = { Skills: items };
-	const spaces = (width: number) => plain(renderStartupResources(width, resources, theme, undefined, 23).find((line) => line.includes("item01"))!).match(/item01( +)•/)?.[1].length;
-	assert.equal(spaces(34), 2);
-	assert.equal(spaces(60), 5);
 });
 
 test("startup uses the available rows and counts hidden entries without clipping names", () => {
@@ -174,50 +185,20 @@ test("a 115×30 startup can show both complete lists and the original-size portr
 	assert.doesNotMatch(text, /… \+\d+ more/);
 });
 
-test("many skills get their own column and use three mini-columns before folding", () => {
-	const resources = {
-		Context: ["~/AGENTS.md"],
-		Skills: Array.from({ length: 53 }, (_, i) => `skill-${String(i + 1).padStart(2, "0")}`),
-		Prompts: ["/review"],
-		Extensions: ["ui", "guard"],
-	};
-	const hint = "ctrl+o · full resources and shortcuts";
-	const tall = renderStartupResources(156, resources, theme, hint, 38).map(plain);
-	const heading = tall.find((line) => line.includes("[Skills]"))!;
-	const prompt = tall.find((line) => line.includes("[Prompts]"))!;
-	assert.equal(prompt.indexOf("[Prompts]"), heading.indexOf("[Skills]"));
-	assert.ok(tall.indexOf(prompt) > tall.indexOf(heading));
-	assert.ok(tall.some((line) => /skill-01 +• skill-\d+\b/.test(line)));
-	assert.ok(tall.every((line) => (line.match(/• skill-/g)?.length ?? 0) <= 2));
-	assert.doesNotMatch(tall.join("\n"), /… \+\d+ more/);
-	const shortRows = renderStartupResources(156, resources, theme, hint, 21).map(plain);
-	const shortPrompt = shortRows.findIndex((line) => line.includes("[Prompts]"));
-	const shortExtension = shortRows.findIndex((line) => line.includes("[Extensions]"));
-	assert.ok(shortPrompt >= 0 && shortPrompt < shortExtension);
-	const rightColumn = shortRows[shortPrompt].indexOf("[Prompts]");
-	assert.equal(rightColumn, shortRows[shortExtension].indexOf("[Extensions]"));
-	assert.ok(rightColumn > shortRows[0].indexOf("[Skills]"));
-	const short = shortRows.join("\n");
-	const shown = [...short.matchAll(/skill-\d+/g)].length;
-	assert.equal(shown, 48);
-	assert.deepEqual([...short.matchAll(/… \+(\d+) more/g)].map((m) => Number(m[1])), [53 - shown]);
-	assert.match(short, /\/review/);
-	assert.match(short, /• ui/);
-});
-
-test("an overfull left column does not force extensions to fold", () => {
-	const resources = {
-		Skills: ["prototype", "impeccable", "ego-browser", "ego-reach", "grilling"],
-		Context: Array.from({ length: 30 }, (_, i) => `~/workspace-${i}/AGENTS.md`),
-		Prompts: ["/review"],
-		Extensions: ["@example/extension-one", "@example/extension-two"],
-	};
-	const text = renderStartupResources(115, resources, theme, undefined, 20).map(plain).join("\n");
-	assert.match(text, /… \+5 more/);
-	assert.match(text, /@example\/extension-one/);
-	assert.match(text, /@example\/extension-two/);
-	assert.match(text, /\/review/);
-	assert.equal([...text.matchAll(/… \+\d+ more/g)].length, 1);
+test("only the section with the most entries goes double-column when both rails are needed", () => {
+	const short = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`);
+	const base = { Context: short("~/ctx", 7), Prompts: short("/cmd", 7), Skills: short("skill", 7), Extensions: short("ext", 7) };
+	for (const [key, prefix] of [["Context", "~/ctx"], ["Prompts", "/cmd"], ["Skills", "skill"], ["Extensions", "ext"]] as const) {
+		const resources = { ...base, [key]: short(prefix, 20) };
+		const rows = renderStartupResources(156, resources, theme, undefined, 23).map(plain);
+		assert.ok(rows.length <= 23);
+		for (const [section, items] of Object.entries(resources)) {
+			const label = items[0].replace(/\d+$/, "");
+			const count = Math.max(...rows.map((line) => line.split(`• ${label}`).length - 1));
+			assert.equal(count, section === key ? 2 : 1, `packing ${section} when ${key} has the most entries`);
+		}
+		assert.doesNotMatch(rows.join("\n"), /… \+\d+ more/);
+	}
 });
 
 function fixture() {
