@@ -484,17 +484,27 @@ export function htmlText(html: string): string {
   return renderText(regions.main) || renderText(regions.article) || renderText(regions.page);
 }
 
-export async function fetchPage(input: string, options: { maxChars?: number; signal?: AbortSignal; proxy?: string } = {}) {
-  const proxy = options.proxy ? new URL(options.proxy) : undefined;
-  if (proxy && (!["http:", "https:"].includes(proxy.protocol) || proxy.username || proxy.password || proxy.pathname !== "/" || proxy.search || proxy.hash)) {
-    throw new Error("Pi httpProxy must be an HTTP(S) proxy URL without credentials or a path.");
+function parseProxy(value: string, source: string): URL {
+  const proxy = URL.parse(value);
+  if (!proxy || !["http:", "https:"].includes(proxy.protocol) || proxy.username || proxy.password || proxy.pathname !== "/" || proxy.search || proxy.hash) {
+    throw new Error(`${source} must be an HTTP(S) proxy URL without credentials or a path.`);
   }
+  return proxy;
+}
+
+export async function fetchPage(input: string, options: { maxChars?: number; signal?: AbortSignal; proxy?: string } = {}) {
+  const explicitProxy = options.proxy ? parseProxy(options.proxy, "Pi httpProxy") : undefined;
+  const envProxy = explicitProxy ? undefined : process.env.https_proxy || process.env.HTTPS_PROXY;
+  const noProxy = envProxy ? (process.env.no_proxy || process.env.NO_PROXY || "").toLowerCase().split(",")
+    .map((entry) => entry.trim().replace(/^\./, "")).filter(Boolean) : [];
   const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const maxChars = options.maxChars ?? 12_000;
   if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > MAX_PAGE_CHARS) throw new Error("Invalid output limit.");
   let url = pageUrl(input);
   for (let hop = 0; hop <= 4; hop++) {
+    const bypass = noProxy.some((host) => host === "*" || url.hostname === host || url.hostname.endsWith(`.${host}`));
+    const proxy = explicitProxy ?? (envProxy && !bypass ? parseProxy(envProxy, "https_proxy/HTTPS_PROXY") : undefined);
     const response = await getPageResponse(url, signal, proxy).catch((error: unknown) => {
       options.signal?.throwIfAborted();
       throw error;

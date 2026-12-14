@@ -11,10 +11,21 @@ import { syncBuiltinESMExports } from "node:module";
 import { createConnection } from "node:net";
 import { Readable } from "node:stream";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { test, type TestContext } from "node:test";
+import { beforeEach, test, type TestContext } from "node:test";
 import tls from "node:tls";
 import { gzipSync } from "node:zlib";
 import { fetchPage, htmlText, isPublicIp, pageUrl, selectPublicAddresses } from "./page.ts";
+
+beforeEach((t) => {
+  for (const key of ["https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"]) {
+    const previous = process.env[key];
+    delete process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+});
 
 test("a fetch rejects on cancellation without waiting for system DNS", async (t) => {
   const { promise, resolve } = Promise.withResolvers<dns.LookupAddress[]>();
@@ -190,6 +201,48 @@ test("configured proxy receives the checked public IP, not the original hostname
     signal: AbortSignal.timeout(500),
   }), /proxy CONNECT: Proxy CONNECT returned HTTP 502/);
   assert.deepEqual(authorities, ["140.82.112.4:443"]);
+});
+
+test("HTTPS proxy variables are honored, with explicit settings taking precedence", async (t) => {
+  t.mock.method(dns, "lookup", async () => [publicV4]);
+  const direct = mockPinnedRequests(t, (_outgoing, _signal, reply) => reply(stubResponse(200)));
+  const authorities: (string | undefined)[] = [];
+  const port = await listenLocally(t, createServer().on("connect", (request, socket) => {
+    authorities.push(request.url);
+    socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+  }));
+  const proxy = `http://127.0.0.1:${port}`;
+  const rejected = /proxy CONNECT: Proxy CONNECT returned HTTP 502/;
+  const signal = () => AbortSignal.timeout(500);
+
+  process.env.https_proxy = proxy;
+  process.env.HTTPS_PROXY = "unsupported://proxy.invalid";
+  await assert.rejects(fetchPage("https://site.com", { signal: signal() }), rejected);
+  delete process.env.https_proxy;
+  process.env.HTTPS_PROXY = proxy;
+  await assert.rejects(fetchPage("https://site.com", { signal: signal() }), rejected);
+  process.env.https_proxy = "unsupported://proxy.invalid";
+  process.env.NO_PROXY = "*";
+  assert.equal((await fetchPage("https://site.com", { signal: signal() })).text, "guide");
+  await assert.rejects(fetchPage("https://site.com", { proxy, signal: signal() }), rejected);
+  assert.deepEqual(authorities, Array(3).fill("140.82.112.4:443"));
+  assert.deepEqual(direct, [publicV4.address]);
+});
+
+test("NO_PROXY matches domain boundaries and is checked again after a redirect", async (t) => {
+  t.mock.method(dns, "lookup", async () => [publicV4]);
+  const port = await listenLocally(t, createServer().on("connect", (_request, socket) => {
+    socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+  }));
+  process.env.https_proxy = `http://127.0.0.1:${port}`;
+  process.env.no_proxy = "unused.com, .SITE.COM";
+  process.env.NO_PROXY = "*";
+  const attempted = mockPinnedRequests(t, (_outgoing, _signal, reply) => {
+    reply(Object.assign(stubResponse(302), { headers: { location: "https://notsite.com/guide" } }));
+  });
+  await assert.rejects(fetchPage("https://docs.site.com/start", { signal: AbortSignal.timeout(500) }),
+    /notsite\.com: proxy CONNECT: Proxy CONNECT returned HTTP 502/);
+  assert.deepEqual(attempted, [publicV4.address]);
 });
 
 test("a proxy tunnel reads HTTPS, checks the redirect IP, and rejects the wrong TLS hostname", async (t) => {
