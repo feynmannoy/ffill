@@ -35,7 +35,7 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 
 ### 面板与快捷键
 
-- 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套圆角框，但边框用灰绿色（`#7AAA96`）：框头 `subagent explore, reviewer · Alt+S`，折叠只留一行结果摘要。没装 ui 时退回自带的两行：`▸ subagent · explore` / `✓ subagent 1/1 · ↑2.4k ↓600 · Alt+S panel`。
+- 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套蓝灰色圆角框：框头 `subagent explore, reviewer · Alt+S`，折叠只留一行结果摘要。没装 ui 时退回自带的两行：`▸ subagent · explore` / `✓ subagent 1/1 · ↑2.4k ↓600 · Alt+S panel`。
 - 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开；再按一次打开键（默认 `Alt+S`）或 `esc`/`q` 关闭。
 - 面板里的文字全部是英文（`subagents · 1/2 done`、`↑↓ select · enter expand · esc close`），状态栏段也是（`⠋ 1/2 sub`）。
 - 也可以用 `/subagent-list` 命令打开（非 TUI 模式下退化为一条 text 通知）。两个命令各管一件事：`/subagent` 是委派开关，`/subagent-list` 看运行记录。

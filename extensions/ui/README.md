@@ -48,7 +48,7 @@ Git 只显示非零计数：`+` 暂存、`~` 未暂存、`?` 未跟踪、`!` 冲
  ╰────────────────────────────────────────────────────────╯
 ```
 
-`read` / `fetch_content` / `web_search`（及 Web 工具别名）、`write` / `edit`、`bash` / `codemode` 都用固定蓝灰框。只有工具名按组着色，依次为浅灰蓝、暖沙、银灰；参数和正文不随状态重上色。运行中转圈，完成显示 `✓`，失败显示 `×`，状态符号始终同色。其他工具保留原有配色。
+所有由 step-frames 绘制的工具框都用固定蓝灰色，包括插件、MCP 和新注册的工具。只有工具名按组着色：`read`、`tool_search` 和 Web 查询工具用灰蓝，`write` / `edit` 用暖沙，其余默认用银灰。运行中转圈，完成显示 `✓`，失败显示 `×`；状态符号始终同色，边框、参数和正文不随状态变色。
 
 `bash` 工具名后显示意图注释或命令摘要；`read` / `edit` 这类工具只取路径最后一段。读取 `SKILL.md` 时仍显示技能名，不再换成紫框。
 
@@ -135,12 +135,12 @@ PY
 
 ## 和别的 UI 扩展共存：框头会标 `⚠`
 
-step-frames 会给**每个**工具调用套框，包括别的扩展注册的工具（todo、MCP bridge…）。`subagent` 也套框，只是边框用灰绿色，并把结果摘要折成一行。
+step-frames 默认给工具调用套统一的框，包括别的扩展注册的工具（todo、MCP bridge…）。`subagent` 也用统一边框，并把结果摘要折成一行。
 如果那个工具自己带 `renderCall` / `renderResult`（作者已经配好了自己的卡片），我们的框会把它顶掉——
 所以这种情况框头会多一个 `⚠`：
 
 ```
- ╭─ ✔ ⚠ some-extension-tool ─────────────────── 138ms ─╮
+ ╭─ ✓ ⚠ some-extension-tool ─────────────────── 138ms ─╮
  │ done                                                 │
  ╰──────────────────────────────────────────────────────╯
 ```
@@ -148,7 +148,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 `subagent` 是内置适配，不标 `⚠`，且框头会显示角色名与打开面板的键：
 
 ```
- ╭─ ✔ subagent explore, reviewer · Alt+S ─────── 0.4s ─╮
+ ╭─ ✓ subagent explore, reviewer · Alt+S ─────── 0.4s ─╮
  │ 2/2 succeeded                                        │
  ╰──────────────────────────────────────────────────────╯
 ```
@@ -188,7 +188,7 @@ step-frames 会给**每个**工具调用套框，包括别的扩展注册的工�
 | `bash` `read` `write` `edit` `grep` `find` `ls` `powershell` | pi 内置 | 套框（不标 ⚠） | 它们的就是默认渲染，抢是本分 |
 | `web_search` `fetch_content` 及原有 Web 工具别名 | `extensions/web-tools` / pi-web-access | **套框，不标 ⚠** | 可以用 `skip` 恢复原渲染 |
 | `codemode` | Pi 的原生渲染器 | **套框，保留原生内容** | 保留 JavaScript 高亮、子调用状态与费用、计时、文本及图片输出 |
-| `subagent` | `extensions/subagent` | **灰绿框，不标 ⚠** | 边框为 `#7AAA96`，框头带角色名与面板键 |
+| `subagent` | `extensions/subagent` | **套框，不标 ⚠** | 框头带角色名与面板键 |
 | `tool_search` `subagent_launch` `subagents_enable` `contact_supervisor` | 无 | 套框 | 没有自带渲染器，框不会顶掉任何东西 |
 
 想看某个工具原本的样子：只需把它加入 `skip`，该规则优先于内置适配。

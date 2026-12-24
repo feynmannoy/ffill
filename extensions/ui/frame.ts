@@ -20,18 +20,16 @@ export type FrameStatus = "running" | "success" | "error";
 const frameColors = {
 	dark: {
 		border: rgbColor(104, 123, 143), indicator: rgbColor(196, 214, 223),
-		lookup: rgbColor(185, 208, 232), change: rgbColor(219, 203, 184), execute: rgbColor(199, 207, 215),
-		subagent: rgbColor(122, 170, 146),
+		lookup: rgbColor(185, 208, 232), change: rgbColor(219, 203, 184), neutral: rgbColor(199, 207, 215),
 	},
 	light: {
 		border: rgbColor(104, 123, 141), indicator: rgbColor(64, 85, 107),
-		lookup: rgbColor(56, 85, 119), change: rgbColor(101, 77, 56), execute: rgbColor(75, 85, 99),
-		subagent: rgbColor(74, 118, 97),
+		lookup: rgbColor(56, 85, 119), change: rgbColor(101, 77, 56), neutral: rgbColor(75, 85, 99),
 	},
 } as const;
 type FrameColor = keyof typeof frameColors.dark;
-type ToolGroup = "lookup" | "change" | "execute";
-export type FrameToken = "success" | "error" | "warning" | "dim" | "muted" | FrameColor;
+type ToolGroup = "lookup" | "change" | "neutral";
+export type FrameToken = "muted" | FrameColor;
 const spinnerFrames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 export interface FrameTheme {
@@ -47,7 +45,7 @@ export interface FrameState {
 	/** 标题主体，例如 `bash  npm test`。 */
 	title: string;
 	status: FrameStatus;
-	toolLabel?: { name: string; group: ToolGroup };
+	toolLabel: { name: string; group: ToolGroup };
 	spinnerTick?: number;
 	/** 右上角徽标，例如耗时 `0.4s`。 */
 	badge?: string;
@@ -65,8 +63,6 @@ export interface FrameState {
 	invalidate: () => void;
 	/** 这一步的工具自带渲染器（通常是另一个扩展的），被我们的框顶掉了。 */
 	conflict?: boolean;
-	/** 框的色调覆盖；`subagent` 用灰绿色，不再跟工具状态走。 */
-	tone?: "subagent";
 	/**
 	 * 结果槽的组件是否已建出来。pi 在第一次
 	 * 增量结果时就会建 tail（用 isPartial 标记），此时 status 仍是 running ——
@@ -85,21 +81,9 @@ export function isExpanded(state: FrameState): boolean {
 	return state.override ?? state.hostExpanded;
 }
 
-function borderToken(state: FrameState): FrameToken {
-	if (state.toolLabel) return "border";
-	if (state.tone === "subagent") return "subagent";
-	if (state.status === "error") return "error";
-	if (state.status === "running") return "warning";
-	return "success";
-}
-
 function statusDot(state: FrameState): string {
-	if (state.toolLabel) {
-		if (state.status === "running") return spinnerFrames[(state.spinnerTick ?? 0) % spinnerFrames.length];
-		return state.status === "error" ? "×" : "✓";
-	}
-	if (state.status === "error") return "✖";
-	return state.status === "running" ? "◐" : "✔";
+	if (state.status === "running") return spinnerFrames[(state.spinnerTick ?? 0) % spinnerFrames.length];
+	return state.status === "error" ? "×" : "✓";
 }
 
 /** 主题里已经确认不存在的 token（按 theme 对象分开记，换主题会重新试）。 */
@@ -128,12 +112,11 @@ function paint(theme: FrameTheme, token: FrameToken, text: string): string {
 
 function paintTitle(state: FrameState, theme: FrameTheme, title: string): string {
 	const label = state.toolLabel;
-	if (!label) return theme.bold(title);
 	return paint(theme, label.group, theme.bold(title.slice(0, label.name.length))) + title.slice(label.name.length);
 }
 
 /** 顶边：`╭─ ● 标题 ───── 0.4s ─╮`，总宽精确等于 inner。 */
-function topLine(state: FrameState, inner: number, theme: FrameTheme, token: FrameToken): string {
+function topLine(state: FrameState, inner: number, theme: FrameTheme): string {
 	// ⚠ 紧跟状态点：提醒这一步抢了别人画好的渲染器。
 	const dot = statusDot(state);
 	const conflict = state.conflict ? "⚠ " : "";
@@ -156,29 +139,28 @@ function topLine(state: FrameState, inner: number, theme: FrameTheme, token: Fra
 		inner - visibleWidth(prefix) - visibleWidth(title) - 1 - visibleWidth(badge) - visibleWidth(trailing),
 	);
 
-	if (!state.toolLabel) return paint(theme, token, prefix + paintTitle(state, theme, title) + " " + "─".repeat(fill) + badge + trailing);
-	return paint(theme, token, "╭─ ") + paint(theme, "indicator", dot) + " " + conflict + paintTitle(state, theme, title)
-		+ " " + paint(theme, token, "─".repeat(fill)) + (badge ? paint(theme, "muted", badge) : "") + paint(theme, token, trailing);
+	return paint(theme, "border", "╭─ ") + paint(theme, "indicator", dot) + " " + conflict + paintTitle(state, theme, title)
+		+ " " + paint(theme, "border", "─".repeat(fill)) + (badge ? paint(theme, "muted", badge) : "") + paint(theme, "border", trailing);
 }
 
 /** 内容行：`│ 正文 │`，正文补齐到 contentWidth。 */
-function bodyLine(text: string, inner: number, theme: FrameTheme, token: FrameToken, contentWidth: number): string {
-	return paint(theme, token, "│ ") + truncateToWidth(text, contentWidth, ELLIPSIS, true) + paint(theme, token, " │");
+function bodyLine(text: string, theme: FrameTheme, contentWidth: number): string {
+	return paint(theme, "border", "│ ") + truncateToWidth(text, contentWidth, ELLIPSIS, true) + paint(theme, "border", " │");
 }
 
-function bottomLine(inner: number, theme: FrameTheme, token: FrameToken): string {
-	return paint(theme, token, `╰${"─".repeat(Math.max(0, inner - 2))}╯`);
+function bottomLine(inner: number, theme: FrameTheme): string {
+	return paint(theme, "border", `╰${"─".repeat(Math.max(0, inner - 2))}╯`);
 }
 
 /** 命令与输出之间的分隔线。 */
-function separatorLine(inner: number, theme: FrameTheme, token: FrameToken): string {
-	return paint(theme, token, `├${"─".repeat(Math.max(0, inner - 2))}┤`);
+function separatorLine(inner: number, theme: FrameTheme): string {
+	return paint(theme, "border", `├${"─".repeat(Math.max(0, inner - 2))}┤`);
 }
 
 /** 太窄时退回一行纯文本，绝不溢出。 */
 function fallbackLines(state: FrameState, theme: FrameTheme, width: number): string[] {
 	const dot = statusDot(state);
-	const title = state.toolLabel ? paint(theme, "indicator", dot) + " " + paintTitle(state, theme, state.title) : `${dot} ${state.title}`;
+	const title = paint(theme, "indicator", dot) + " " + paintTitle(state, theme, state.title);
 	return [truncateToWidth(title, width, ELLIPSIS, true)];
 }
 
@@ -211,14 +193,13 @@ export class StepFrame implements Component {
 		const theme = this.theme;
 		if (!framed && !this.nativeContent) return this.role === "head" ? fallbackLines(this.state, theme, width) : [];
 
-		const token = borderToken(this.state);
 		const contentWidth = framed ? inner - 4 : Math.max(width, 1);
 		const inset = " ".repeat(this.pad);
 		const lines: string[] = [];
 		// 每行内容恰好 inner 宽，两侧各留 pad，总宽等于终端宽度。
 		const push = (line: string) => lines.push(inset + line + inset);
-		const pushBody = (text: string, bodyToken = token) => {
-			if (framed) push(bodyLine(text, inner, theme, this.state.toolLabel ? token : bodyToken, contentWidth));
+		const pushBody = (text: string) => {
+			if (framed) push(bodyLine(text, theme, contentWidth));
 			else lines.push(truncateToWidth(text, width, ELLIPSIS));
 		};
 		const expanded = isExpanded(this.state);
@@ -229,7 +210,7 @@ export class StepFrame implements Component {
 			// Pi already wraps, highlights and limits its own content for the given width.
 			let nativeLines = this.nativeContent.render(contentWidth);
 			if (this.role === "head") {
-				if (framed) push(topLine(this.state, inner, theme, token));
+				if (framed) push(topLine(this.state, inner, theme));
 				else lines.push(...fallbackLines(this.state, theme, width));
 				// Keep native diagnostics, but don't repeat the plain native heading.
 				if (stripVTControlCharacters(nativeLines[0] ?? "").trim() === this.state.title) {
@@ -245,25 +226,25 @@ export class StepFrame implements Component {
 				this.scriptHintRow = lines.length;
 				pushBody(paint(theme, "muted", showScript ? "… Click to collapse script" : `… +${hidden} lines · click to expand script`));
 			}
-			if (framed && (this.role === "tail" || tailPending)) push(bottomLine(inner, theme, token));
+			if (framed && (this.role === "tail" || tailPending)) push(bottomLine(inner, theme));
 			return lines;
 		}
 
 		if (this.role === "head") {
-			push(topLine(this.state, inner, theme, token));
+			push(topLine(this.state, inner, theme));
 			if (!expanded) {
 				pushBody(this.state.brief || "…");
-				push(bottomLine(inner, theme, token));
+				push(bottomLine(inner, theme));
 				return lines;
 			}
 			// 展开了但结果还没回来（没有 tail）：自己把命令和状态画完并合上。
 			if (tailPending) {
 				const command = this.state.command ?? [];
 				command.forEach((line, index) => {
-					pushBody(index === 0 ? `❯ ${line}` : `  ${line}`, "muted");
+					pushBody(index === 0 ? `❯ ${line}` : `  ${line}`);
 				});
 				pushBody(this.state.brief || "…");
-				push(bottomLine(inner, theme, token));
+				push(bottomLine(inner, theme));
 			}
 			return lines;
 		}
@@ -274,26 +255,26 @@ export class StepFrame implements Component {
 		if (command.length > 0) {
 			command.forEach((line, index) => {
 				const text = index === 0 ? `❯ ${line}` : `  ${line}`;
-				pushBody(text, "muted");
+				pushBody(text);
 			});
-			push(separatorLine(inner, theme, token));
+			push(separatorLine(inner, theme));
 		}
 		// 全是空串的结果等于没有输出，否则框里会白占一行空白。
 		const body = this.state.body.some((line) => line.trim()) ? this.state.body : [];
 		// 框头的 ⚠ 只是一个符号，展开后给一句人话解释它是什么。
 		if (this.state.conflict) {
-			pushBody("⚠ 这个工具自带渲染器（可能是别的扩展），已被 step-frames 覆盖", "warning");
+			pushBody("⚠ 这个工具自带渲染器（可能是别的扩展），已被 step-frames 覆盖");
 		}
 		if (body.length === 0) {
 			// 还在跑就说还在跑，跑完了没输出才说没有输出。
 			const running = this.state.status === "running";
-			pushBody(running ? this.state.brief || "…" : "(no output)", running ? token : "dim");
+			pushBody(running ? this.state.brief || "…" : "(no output)");
 		} else {
 			for (const line of body) {
-				pushBody(line, "dim");
+				pushBody(line);
 			}
 		}
-		push(bottomLine(inner, theme, token));
+		push(bottomLine(inner, theme));
 		return lines;
 	}
 

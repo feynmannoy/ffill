@@ -9,6 +9,7 @@ function makeState(overrides: Partial<FrameState> = {}): FrameState & { toggles:
 	const state = {
 		title: "bash  npm test",
 		status: "running" as const,
+		toolLabel: { name: "bash", group: "neutral" } as const,
 		brief: "…",
 		body: [] as string[],
 		hostExpanded: false,
@@ -19,20 +20,6 @@ function makeState(overrides: Partial<FrameState> = {}): FrameState & { toggles:
 		...overrides,
 	};
 	return state as FrameState & { toggles: number };
-}
-
-function recordingTheme() {
-	const tokens: FrameToken[] = [];
-	const theme = {
-		fg(token: FrameToken, text: string) {
-			tokens.push(token);
-			return text;
-		},
-		bold(text: string) {
-			return text;
-		},
-	};
-	return { theme, tokens };
 }
 
 function plainTheme() {
@@ -49,21 +36,18 @@ function assertExactWidth(lines: string[], width = WIDTH) {
 	}
 }
 
-test("运行中：head 自己把框合上，黄框", () => {
-	const state = makeState({ status: "running", brief: "running…" });
-	const { theme, tokens } = recordingTheme();
-	const lines = [...new StepFrame(state, theme, "head", 1).render(WIDTH)];
+test("运行中：head 自己把框合上，显示转圈", () => {
+	const lines = render(makeState({ status: "running", brief: "running…" }), "head");
 
 	assert.equal(lines.length, 3);
 	assertExactWidth(lines);
-	assert.match(lines[0], /^\s*╭─ ◐ bash {2}npm test/);
+	assert.match(lines[0], /^\s*╭─ ⠋ bash {2}npm test/);
 	assert.match(lines[0], /╮\s*$/);
 	assert.match(lines[1], /running…/);
 	assert.match(lines[2], /^\s*╰─+╯\s*$/);
-	assert.deepEqual([...new Set(tokens)], ["warning"]);
 });
 
-test("成功且展开：head 只画顶边，tail 画正文和底边，绿框", () => {
+test("成功且展开：head 只画顶边，tail 画正文和底边", () => {
 	const state = makeState({
 		status: "success",
 		brief: "12 passed",
@@ -71,17 +55,15 @@ test("成功且展开：head 只画顶边，tail 画正文和底边，绿框", (
 		hostExpanded: true,
 		tailReady: true,
 	});
-	const { theme, tokens } = recordingTheme();
-	const head = [...new StepFrame(state, theme, "head", 1).render(WIDTH)];
-	const tail = [...new StepFrame(state, theme, "tail", 1).render(WIDTH)];
+	const head = render(state, "head");
+	const tail = render(state, "tail");
 
 	assert.equal(head.length, 1);
 	assertExactWidth([...head, ...tail]);
-	assert.match(head[0], /✔ bash {2}npm test/);
+	assert.match(head[0], /✓ bash {2}npm test/);
 	assert.equal(tail.length, 3);
 	assert.match(tail[0], /line a/);
 	assert.match(tail[2], /╰─+╯\s*$/);
-	assert.equal(tokens.at(-1), "success");
 });
 
 test("跑动中展开：tail 已建出时 head 只画顶边，命令不画两遍", () => {
@@ -97,7 +79,7 @@ test("跑动中展开：tail 已建出时 head 只画顶边，命令不画两遍
 	const tail = render(state, "tail");
 
 	assert.equal(head.length, 1, "head 不应该再自己合框");
-	assert.match(head[0], /╭─ ◐/);
+	assert.match(head[0], /╭─ ⠋/);
 	assert.equal(tail.filter((line) => /❯ # 意图：复测/.test(line)).length, 1);
 	assert.equal(tail.filter((line) => /cd \/tmp && sleep 10/.test(line)).length, 1);
 	// 两条命令 / 分隔线 / running… / 底边
@@ -129,7 +111,7 @@ test("冲突标记：框头多一个 ⚠，宽度仍然精确", () => {
 	const state = makeState({ status: "success", brief: "done", conflict: true });
 	const lines = render(state, "head");
 
-	assert.match(lines[0], /╭─ ✔ ⚠ bash {2}npm test/);
+	assert.match(lines[0], /╭─ ✓ ⚠ bash {2}npm test/);
 	assertExactWidth(lines);
 });
 
@@ -159,13 +141,10 @@ test("折叠时 tail 不画任何东西，框仍然闭合", () => {
 	assert.deepEqual(tail, []);
 });
 
-test("失败：红框 + ✖", () => {
-	const state = makeState({ status: "error", brief: "error: command failed" });
-	const { theme, tokens } = recordingTheme();
-	const lines = [...new StepFrame(state, theme, "head", 1).render(WIDTH)];
+test("失败：显示叉", () => {
+	const lines = render(makeState({ status: "error", brief: "error: command failed" }), "head");
 
-	assert.match(lines[0], /✖ bash {2}npm test/);
-	assert.deepEqual([...new Set(tokens)], ["error"]);
+	assert.match(lines[0], /× bash {2}npm test/);
 	assertExactWidth(lines);
 });
 
@@ -204,17 +183,16 @@ test("主题没有这个 token 时不抛异常，只丢颜色：框仍然闭合�
 		},
 		bold: (text: string) => text,
 	};
-	const state = makeState({ status: "running", brief: "running…", body: ["line a"], hostExpanded: true, tailReady: true });
-
-	const head = [...new StepFrame(state, theme, "head", 1).render(WIDTH)];
+	const state = makeState({ badge: "1.2s", hostExpanded: true, tailReady: true });
+	const frame = new StepFrame(state, theme, "head", 1);
+	const head = [...frame.render(WIDTH)];
+	frame.render(WIDTH);
 	const tail = [...new StepFrame(state, theme, "tail", 1).render(WIDTH)];
 
 	assertExactWidth([...head, ...tail]);
-	assert.match(head[0], /╭─ ◐ bash {2}npm test/);
+	assert.match(head[0], /╭─ ⠋ bash {2}npm test/);
 	assert.match(tail.at(-1) ?? "", /╰─+╯/);
-	// 同一主题下每个 token 只试一次，不在渲染热路径上反复抛异常
-	assert.equal(calls.length, 2, `每个 token 应该只试一次，实际：${calls.join(",")}`);
-	assert.deepEqual([...calls].sort(), ["dim", "warning"]);
+	assert.deepEqual(calls, ["muted"], "同一主题下不重复尝试缺失的 token");
 });
 
 test("outputPad 是两侧缩进，总宽仍是终端宽度", () => {

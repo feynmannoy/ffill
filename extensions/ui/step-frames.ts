@@ -2,7 +2,7 @@
  * Step Frames — 把每次工具调用画成一个圆角框。
  *
  * 只走渲染层：不注册工具、不发消息、不改 system prompt，模型看到的内容与原生完全一致。
- *   常用工具使用单色框，以工具名区分类型，以转圈、勾、叉区分状态。
+ *   所有工具共用单色框，以工具名区分类型，以转圈、勾、叉区分状态。
  *   折叠 = 只留标题 + 一行摘要；展开 = 完整输出。
  *   单击任意行切换折叠；键盘走 pi 自带的 Ctrl+O。
  *
@@ -17,10 +17,10 @@ import { codemodeBashSummary, commandFor, formatDuration, skillReadName, stepTit
 
 /** 行内共享状态里用来标记"已初始化"的私有字段。 */
 const INITIALIZED = "__stepFrame";
-const toolGroups = new Map<string, NonNullable<FrameState["toolLabel"]>["group"]>([
-	["read", "lookup"], ["fetch_content", "lookup"], ["web_search", "lookup"],
+const toolGroups = new Map<string, FrameState["toolLabel"]["group"]>([
+	["read", "lookup"], ["fetch_content", "lookup"], ["web_search", "lookup"], ["tool_search", "lookup"],
 	["websearch", "lookup"], ["websearch_search", "lookup"], ["get_search_content", "lookup"], ["source_check", "lookup"],
-	["write", "change"], ["edit", "change"], ["bash", "execute"], ["codemode", "execute"],
+	["write", "change"], ["edit", "change"],
 ]);
 
 /** subagent 扩展把"打开面板的键"放在这个 Symbol 上，框头顺带提示一下。 */
@@ -45,12 +45,10 @@ function rowState(ctx: Parameters<RenderCall>[2], toolName: string, args: unknow
 
 	// 参数会流式到达，标题和样式每次重算；折叠覆盖和结果状态保留。
 	const skillName = skillReadName(toolName, args);
-	const group = toolGroups.get(toolName);
-	state.toolLabel = group ? { name: toolName, group } : undefined;
+	state.toolLabel = { name: toolName, group: toolGroups.get(toolName) ?? "neutral" };
 	const summary = skillName ? `read skill: ${skillName}` : stepTitle(toolName, args);
 	const baseTitle = toolName === "bash" && !/^bash(?:\s|$)/.test(summary) ? `bash ${summary}` : summary;
 	const hint = toolName === "subagent" ? panelHint() : "";
-	state.tone = toolName === "subagent" ? "subagent" : undefined;
 	state.title = hint ? `${baseTitle} · ${hint}` : baseTitle;
 	state.command = commandFor(toolName, args);
 	if (state.codemode && state.hostExpanded !== ctx.expanded) {
@@ -78,7 +76,6 @@ export function registerStepFrames(pi: ExtensionAPI) {
 
 	// One clock for concurrent calls; no redraws after the last call finishes.
 	const animate = (state: FrameState, partial: boolean) => {
-		if (!state.toolLabel) return;
 		if (!partial) {
 			running.delete(state);
 			if (!running.size) stop();

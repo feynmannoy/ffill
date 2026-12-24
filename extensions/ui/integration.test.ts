@@ -275,8 +275,9 @@ test("收到增量结果时继续转圈，最终结果才显示钩", () => {
 });
 
 test("深浅主题只给工具名分组，边框和状态颜色不随结果变化", () => {
-	const cases = [["read", "lookup"], ["fetch_content", "lookup"], ["web_search", "lookup"],
-		["write", "change"], ["edit", "change"], ["bash", "execute"]] as const;
+	const cases = [["read", "lookup"], ["fetch_content", "lookup"], ["web_search", "lookup"], ["tool_search", "lookup"],
+		["write", "change"], ["edit", "change"], ["bash", "neutral"], ["subagent", "neutral"],
+		["mcp__fixture__search", "neutral"], ["new_extension_tool", "neutral"], ["codemode", "neutral"]] as const;
 	const args = { path: "test.md", command: "npm test" };
 	for (const appearance of ["dark", "light"] as const) {
 		const theme = {
@@ -294,7 +295,8 @@ test("深浅主题只给工具名分组，边框和状态颜色不随结果变�
 		const borderColors = new Set<string>();
 		const statusColors = new Set<string>();
 		for (const [name, group] of cases) {
-			const renderers = captureRenderers(name);
+			const nativeSlot = () => ({ render: () => ["native content"], invalidate() {} });
+			const renderers = captureRenderers(name, name === "codemode" ? { renderCall: nativeSlot, renderResult: nativeSlot } : undefined);
 			const ctx = { args, isPartial: true, state: {}, invalidate() {} };
 			const head = renderers.renderCall!(args, theme, ctx);
 			const running = head.render(80)[0];
@@ -312,10 +314,14 @@ test("深浅主题只给工具名分组，边框和状态颜色不随结果变�
 				assert.equal(rgb(running, name === "read" ? "test.md" : "npm test"), "39", "参数不应继承工具名的颜色");
 			}
 			for (const [isError, mark] of [[false, "✓"], [true, "×"]] as const) {
-				renderers.renderResult!({ content: [{ type: "text", text: "test" }] }, { expanded: false, isPartial: false }, theme,
+				const tail = renderers.renderResult!({ content: [{ type: "text", text: "test" }] }, { expanded: true, isPartial: false }, theme,
 					{ ...ctx, isPartial: false, isError });
-				const completed = head.render(80)[0];
+				const [completed] = head.render(80);
+				const expanded = tail.render(80);
 				assert.equal(rgb(completed, "╭"), border);
+				assert.equal(rgb(completed, "╮"), border);
+				assert.equal(rgb(expanded.find((line) => line.includes("│")) ?? "", "│"), border);
+				assert.equal(rgb(expanded.at(-1) ?? "", "╰"), border);
 				assert.equal(rgb(completed, mark), status);
 				assert.equal(rgb(completed, name), color);
 			}
@@ -418,7 +424,7 @@ test("别的扩展自带渲染器的工具：框头标 ⚠，展开给出人话�
 	);
 
 	const collapsed = component.render(80).filter((line) => line.trim() !== "");
-	assert.match(collapsed[0], /╭─ ✔ ⚠ fixture_tool/);
+	assert.match(stripVTControlCharacters(collapsed[0]), /╭─ ✓ ⚠ fixture_tool/);
 	assert.equal(collapsed.filter((line) => /⚠/.test(line)).length, 1, "折叠时只该有一个 ⚠");
 	widths(component.render(80), 80);
 
@@ -474,7 +480,7 @@ test("未跳过的工具都能被框住（内置 / MCP / 扩展工具 / 无渲�
 		const rendered = component.render(80);
 		widths(rendered, 80);
 		const lines = rendered.filter((line) => line.trim() !== "");
-		assert.match(stripVTControlCharacters(lines[0]), /╭─ [✓✔] /, `${name} 的框头不对：${lines[0]}`);
+		assert.match(stripVTControlCharacters(lines[0]), /╭─ ✓ /, `${name} 的框头不对：${lines[0]}`);
 		assert.match(lines.at(-1) ?? "", /╰─+╯/, `${name} 的框没闭上`);
 		if (name === "web_search" || name === "fetch_content") assert.doesNotMatch(lines.join("\n"), /⚠/);
 	}
@@ -586,7 +592,7 @@ test("subagent 也套框，标题带角色名和面板快捷键，且不标 ⚠"
 		);
 		const lines = component.render(90).filter((line) => line.trim() !== "");
 		widths(lines, 90);
-		assert.match(lines[0], /╭─ ✔ subagent explore, reviewer · Alt\+S /);
+		assert.match(stripVTControlCharacters(lines[0]), /╭─ ✓ subagent explore, reviewer · Alt\+S /);
 		assert.doesNotMatch(lines.join("\n"), /⚠/);
 		assert.match(lines.at(-1) ?? "", /╰─+╯/);
 	} finally {
