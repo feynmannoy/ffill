@@ -151,7 +151,7 @@ export class SubagentPanel implements Component {
 		this.#syncTimer();
 	}
 
-	/** 同一个键开关：面板打开后 Alt+S 走这里，而不是编辑器上的扩展快捷键。 */
+	/** 同一个键开关：面板打开后绑定的键走这里，而不是编辑器上的扩展快捷键。 */
 	#matchesCloseKey(data: string): boolean {
 		const key = this.options.closeKey;
 		if (!key) return false;

@@ -66,7 +66,7 @@ function summarize(results: readonly SingleResult[]): { done: number; failed: nu
 	return { done: results.length - failed, failed, usage: parts.join(" "), calls };
 }
 
-/** 结果态：`✓ 2/2 · 9 calls · ↑12k ↓1.2k · Alt+S panel`。 */
+/** 结果态：`✓ 2/2 · 9 calls · ↑12k ↓1.2k · Alt+P panel`。 */
 export function renderCompactResult(result: unknown, theme: Theme, panelKey = "Ctrl+O"): Text {
 	const details = (result as { details?: Partial<SubagentDetails> } | undefined)?.details;
 	const results = details?.results ?? [];

@@ -3,7 +3,7 @@
  *
  * 不从 ctrl+o 开始试：`ctrl+o` 是 Pi 的保留键（`app.tools.expand` 会直接拦掉扩展注册，
  * `app.tree.filter.cycleForward` 会刷一条警告）。与其每次启动都去试探一个注定失败的键，
- * 不如从 `alt+s` 开始，挑第一个没被用户 keybindings.json 占用的候选。
+ * 不如从 `alt+p` 开始，挑第一个没被用户 keybindings.json 占用的候选。
  *
  * 读用户的 keybindings.json 而不是 `getKeybindings()`：后者在扩展加载时还没合并默认定义。
  */
@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const PANEL_KEY_CANDIDATES = ["alt+s", "alt+p", "ctrl+alt+s", "f9"] as const;
+export const PANEL_KEY_CANDIDATES = ["alt+p", "ctrl+alt+s", "f9"] as const;
 
 export interface PanelKeyChoice {
 	/** 实际注册的键。 */
@@ -52,7 +52,7 @@ export function resolvePanelKey(readBindings: () => Bindings = readUserBindings)
 	return { key: PANEL_KEY_CANDIDATES[0] };
 }
 
-/** `alt+s` → `Alt+S`，用于提示文案。 */
+/** `alt+p` → `Alt+P`，用于提示文案。 */
 export function formatKey(key: string): string {
 	return key
 		.split("+")

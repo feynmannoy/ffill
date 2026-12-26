@@ -103,7 +103,7 @@ test("组件：↑↓ 换选中、enter 切展开、esc 关闭", () => {
 		keybindings: { matches: () => false },
 		done: () => done.push(undefined),
 		runs,
-		closeKey: "alt+s",
+		closeKey: "alt+p",
 	});
 	runs.begin([{ agent: "explore", prompt: "a" }, { agent: "reviewer", prompt: "b" }]);
 	const text = (): string => panel.render(80).map(stripVTControlCharacters).join("\n");
@@ -121,7 +121,7 @@ test("组件：↑↓ 换选中、enter 切展开、esc 关闭", () => {
 	panel.dispose();
 });
 
-test("面板打开时再按同一个键（Alt+S）也能关闭，Esc 仍然有效", () => {
+test("面板打开时 Alt+P 和 Esc 能关闭，Alt+S 不会关闭", () => {
 	const runs = new SubagentRuns();
 	runs.begin([{ agent: "explore", prompt: "a" }]);
 	const make = (closeKey?: string) => {
@@ -137,17 +137,19 @@ test("面板打开时再按同一个键（Alt+S）也能关闭，Esc 仍然有�
 		return { panel, done };
 	};
 
-	const toggle = make("alt+s");
+	const toggle = make("alt+p");
 	toggle.panel.handleInput("\u001bs");
-	assert.equal(toggle.done.length, 1, "Alt+S 应该关掉面板");
+	assert.equal(toggle.done.length, 0, "Alt+S 留给 pis");
+	toggle.panel.handleInput("\u001bp");
+	assert.equal(toggle.done.length, 1, "Alt+P 应该关掉面板");
 	toggle.panel.dispose();
 
-	const kitty = make("alt+s");
-	kitty.panel.handleInput("\u001b[115;3u");
-	assert.equal(kitty.done.length, 1, "Kitty 协议的 Alt+S 也要能关");
+	const kitty = make("alt+p");
+	kitty.panel.handleInput("\u001b[112;3u");
+	assert.equal(kitty.done.length, 1, "Kitty 协议的 Alt+P 也要能关");
 	kitty.panel.dispose();
 
-	const esc = make("alt+s");
+	const esc = make("alt+p");
 	esc.panel.handleInput("\u001b");
 	assert.equal(esc.done.length, 1, "Esc 仍然关闭");
 	esc.panel.dispose();
