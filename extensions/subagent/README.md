@@ -35,24 +35,28 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 
 ### 面板与快捷键
 
-- 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套蓝灰色圆角框：框头 `subagent explore, reviewer · Alt+P`，折叠只留一行结果摘要。没装 ui 时退回自带的两行：`▸ subagent · explore` / `✓ subagent 1/1 · ↑2.4k ↓600 · Alt+P panel`。
-- 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开；再按一次打开键（默认 `Alt+P`）或 `esc`/`q` 关闭。
+- 主会话里不再展开卡片。装了 ffill/ui 时，subagent 跟其它工具一样套蓝灰色圆角框，折叠只留一行结果摘要；没装 ui 时退回自带的紧凑渲染。只有快捷键注册成功时才显示 `Ctrl+P` 提示。
+- 快捷键弹出浮动面板：居中、固定占终端高度 80%（不随内容伸缩），左三右七；标题只有 `subagents · 1/2 done`，转圈只出现在列表里运行中的那一条；左栏是「编号 + 角色 + 状态 + 耗时」列表，右栏直接复用上游那张卡片（`render.ts` 原样调用，不重画），运行中看尾部，结束后看头部；`↑↓/jk` 选择，`enter` 或空格切换展开；按 `esc`/`q` 关闭，注册了 `Ctrl+P` 时也可再按一次关闭。
 - 面板里的文字全部是英文（`subagents · 1/2 done`、`↑↓ select · enter expand · esc close`），状态栏段也是（`⠋ 1/2 sub`）。
 - 也可以用 `/subagent-list` 命令打开（非 TUI 模式下退化为一条 text 通知）。两个命令各管一件事：`/subagent` 是委派开关，`/subagent-list` 看运行记录。
 - 面板只为**本次会话**的记录服务，关掉 pi 就没了；命名会话（`session:`）的子会话仍在磁盘上，可用 `pi -r` 打开。
 
-#### 改用 Ctrl+P
+#### 启用 Ctrl+P
 
-在 `~/.pi/agent/keybindings.json` 中禁用 Pi 的正、反向模型循环快捷键，再运行 `/reload`：
+`ffill` 只在 Pi 和用户键位配置都未占用 `Ctrl+P` 时注册它。键被占用时不注册任何面板快捷键，仍可用 `/subagent-list`，无需修改配置。
+
+若要启用 `Ctrl+P`，在 `~/.pi/agent/keybindings.json` 让出该键，再运行 `/reload`。例如，禁用正反向模型循环，并把两个选择器内的动作改绑到其他键：
 
 ```json
 {
   "app.model.cycleForward": [],
-  "app.model.cycleBackward": []
+  "app.model.cycleBackward": [],
+  "app.session.togglePath": "ctrl+alt+p",
+  "app.models.toggleProvider": "ctrl+alt+p"
 }
 ```
 
-若没有把 `ctrl+p` 另绑给其他动作，面板会改用 `Ctrl+P`，不再注册 `Alt+P`。`/model` 和 `Ctrl+L` 仍可手动选模型。未让出 `Ctrl+P` 时，仍按 `alt+p → ctrl+alt+s → f9` 查找未被用户配置占用的键。结果行和框头会显示实际键位。
+其中 `app.model.cycleBackward` 只用于顺便禁用反向循环，不是释放默认 `Ctrl+P` 的必要条件。`/model` 和 `Ctrl+L` 仍可手动选模型。
 
 ### 与 ffill/ui 的关系
 

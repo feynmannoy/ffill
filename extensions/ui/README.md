@@ -148,7 +148,7 @@ step-frames 默认给工具调用套统一的框，包括别的扩展注册的�
 `subagent` 是内置适配，不标 `⚠`，且框头会显示角色名与打开面板的键：
 
 ```
- ╭─ ✓ subagent explore, reviewer · Alt+P ─────── 0.4s ─╮
+ ╭─ ✓ subagent explore, reviewer · Ctrl+P ─────── 0.4s ─╮
  │ 2/2 succeeded                                        │
  ╰──────────────────────────────────────────────────────╯
 ```

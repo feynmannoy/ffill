@@ -6,7 +6,7 @@
 | --- | --- |
 | `extensions/guard` | 对部分高风险工具调用要求确认或直接拦截；非交互模式下，需要确认的操作会被拦截。 |
 | [`extensions/web-tools`](extensions/web-tools/README.md) | 搜索公开网页并读取网页内容。 |
-| [`extensions/subagent`](extensions/subagent/README.md) | 把自包含任务交给独立上下文的子代理，角色用 Markdown 文件定义；默认不声明委派工具和角色清单；启用 `tool_search` 后模型可按需加载，也可用 `/subagent` 手动切换；状态栏显示运行数，快捷键（默认 Alt+P，可改用 Ctrl+P）打开子代理面板。 |
+| [`extensions/subagent`](extensions/subagent/README.md) | 把自包含任务交给独立上下文的子代理，角色用 Markdown 文件定义；默认不声明委派工具和角色清单；启用 `tool_search` 后模型可按需加载，也可用 `/subagent` 手动切换；状态栏显示运行数，用 `/subagent-list` 打开子代理面板；`Ctrl+P` 空闲时也可用快捷键。 |
 | [`extensions/ui`](extensions/ui/README.md) | 优化启动资源、终端状态栏、输入提示符和工具调用的显示。 |
 
 ## 兼容性与边界
@@ -15,7 +15,7 @@
 - **Guard 防误操作，不是安全沙箱。** 只检查 `bash`、`write`、`edit` 及显式标为破坏性的 MCP 工具调用。命令规则是启发式的；文件判定按 Pi 1.8.0 的内置写入路径规则做词法规范化，不跟踪符号链接，也不限制其他程序的文件访问。
 - **Web Tools** 的搜索只走 Keenable，抓取只支持公开 HTTPS 文本，不登录、不运行 JavaScript。不要同时加载另一个注册 `web_search` 或 `fetch_content` 的扩展。
 - **UI** 会接管 footer，并可能替换第三方工具的渲染器。与其他 footer 插件二选一；缺少 Powerline 字体时可用 `PI_UI_PLAIN_FOOTER=1 pi`。
-- **Subagent** 是 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) v4.0.0 的 fork（MIT，commit `ae40ab0`）：调度、进程、会话逻辑未改；展示层做了适配——主会话保留两行摘要，完整卡片移进快捷键面板（默认 `Alt+P`），状态行右端显示 `⠋ 2/3 sub`。随包加载 [默认角色](extensions/subagent/roles/)，同名角色可由 `~/.pi/agent/agents/` 或可信项目的 `.pi/agents/` 覆盖。Subagent 与 UI 可各自单独安装（只通过 `globalThis` 上的两个 Symbol 交换状态行小段），没装 UI 时退回 Pi 原生 `setStatus`。禁用 Pi 的模型循环快捷键后，面板可改用 `Ctrl+P`；配置见 [Subagent README](extensions/subagent/README.md#改用-ctrlp)。已知问题：项目路径含符号链接时命名会话可能判定失败；上游集成测试在 macOS 上 12 项为红，详见 [`extensions/subagent/README.md`](extensions/subagent/README.md)。
+- **Subagent** 是 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) v4.0.0 的 fork（MIT，commit `ae40ab0`）：调度、进程、会话逻辑未改；展示层做了适配——主会话保留两行摘要，完整卡片移进子代理面板，状态行右端显示 `⠋ 2/3 sub`。随包加载 [默认角色](extensions/subagent/roles/)，同名角色可由 `~/.pi/agent/agents/` 或可信项目的 `.pi/agents/` 覆盖。Subagent 与 UI 可各自单独安装（只通过 `globalThis` 上的两个 Symbol 交换状态行小段），没装 UI 时退回 Pi 原生 `setStatus`。只有 Pi 让出 `Ctrl+P` 时才注册面板快捷键；配置见 [Subagent README](extensions/subagent/README.md#启用-ctrlp)。已知问题：项目路径含符号链接时命名会话可能判定失败；上游集成测试在 macOS 上 12 项为红，详见 [`extensions/subagent/README.md`](extensions/subagent/README.md)。
 
 ## 安装
 

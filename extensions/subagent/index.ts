@@ -36,7 +36,7 @@ import {
 } from "./contract.ts";
 import { formatCallsSummary, writeOutputArtifact } from "./output.ts";
 import { renderCompactCall, renderCompactResult } from "./ui/compact.ts";
-import { formatKey, resolvePanelKey } from "./ui/keys.ts";
+import { PANEL_KEY_LABEL, resolvePanelKey } from "./ui/keys.ts";
 import { SubagentRuns } from "./ui/live.ts";
 import { openSubagentPanel } from "./ui/panel.ts";
 import { type FooterStatus, createFooterStatus } from "./ui/status.ts";
@@ -758,21 +758,23 @@ export default function (pi: ExtensionAPI) {
     outputArtifactDirs.clear();
   });
 
-  // 实际键会印在结果行上，也用于关闭面板。
   const panelKey = resolvePanelKey();
-  // 告诉 ffill/ui 显示哪个键（同一个进程内的 Symbol，不用互相 import）。
-  (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("ffill.subagent.panel.v1")] = formatKey(panelKey.key);
-  pi.registerShortcut(panelKey.key as Parameters<ExtensionAPI["registerShortcut"]>[0], {
-    description: "Open the subagent panel",
-    handler: async (ctx) => {
-      await openSubagentPanel(ctx, runs, panelKey.key);
-    },
-  });
+  const panelHint = panelKey ? PANEL_KEY_LABEL : undefined;
+  // 每次加载都更新提示，避免 /reload 后还显示已被占用的键。
+  (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("ffill.subagent.panel.v1")] = panelHint;
+  if (panelKey) {
+    pi.registerShortcut(panelKey, {
+      description: "Open the subagent panel",
+      handler: async (ctx) => {
+        await openSubagentPanel(ctx, runs, panelKey);
+      },
+    });
+  }
 
   pi.registerCommand("subagent-list", {
     description: "Browse subagent runs in this session",
     handler: async (_args, ctx) => {
-      await openSubagentPanel(ctx, runs, panelKey.key);
+      await openSubagentPanel(ctx, runs, panelKey);
     },
   });
 
@@ -1122,7 +1124,7 @@ Choose an agent outside this stack or finish the task without delegating.`,
       },
 
       renderCall: (args, theme) => renderCompactCall(args, theme),
-      renderResult: (result, _context, theme) => renderCompactResult(result, theme, formatKey(panelKey.key)),
+      renderResult: (result, _context, theme) => renderCompactResult(result, theme, panelHint),
     });
   }
 

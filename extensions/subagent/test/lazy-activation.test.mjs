@@ -18,6 +18,7 @@ function createHarness(activeTools = []) {
   const tools = new Map();
   const commands = new Map();
   const notifications = [];
+  const shortcuts = new Map();
 
   const pi = {
     registerFlag() {},
@@ -35,7 +36,9 @@ function createHarness(activeTools = []) {
     registerCommand(name, definition) {
       commands.set(name, definition);
     },
-    registerShortcut() {},
+    registerShortcut(key, definition) {
+      shortcuts.set(key, definition);
+    },
     getAllTools() {
       return [...tools.values()];
     },
@@ -49,7 +52,7 @@ function createHarness(activeTools = []) {
   };
 
   registerSubagentExtension(pi);
-  return { handlers, tools, commands, notifications, activeTools };
+  return { handlers, tools, commands, notifications, activeTools, shortcuts };
 }
 
 function createContext(cwd) {
@@ -197,6 +200,25 @@ test("stray arguments are ignored and the panel never disturbs the tool set", as
   await harness.commands.get("subagent-list").handler("", ctx);
   assert.deepEqual(harness.activeTools, ["bash"]);
   assert.match(ctx.ui.messages.at(-1).message, /No subagent runs in this session yet\./);
+});
+
+test("the panel registers Ctrl+P only after Pi's bindings are released", async (t) => {
+  const dir = workspace(t);
+  const ctx = createContext(dir);
+  const blocked = createHarness();
+  assert.equal(blocked.shortcuts.size, 0);
+  await blocked.commands.get("subagent-list").handler("", ctx);
+  assert.match(ctx.ui.messages.at(-1).message, /No subagent runs/);
+
+  fs.writeFileSync(path.join(dir, "keybindings.json"), JSON.stringify({
+    "app.model.cycleForward": [],
+    "app.session.togglePath": [],
+    "app.models.toggleProvider": [],
+  }));
+  const released = createHarness();
+  assert.deepEqual([...released.shortcuts.keys()], ["ctrl+p"]);
+  await released.shortcuts.get("ctrl+p").handler(ctx);
+  assert.match(ctx.ui.messages.at(-1).message, /No subagent runs/);
 });
 
 test("a disabled deny policy keeps the tool out of the active set", async (t) => {

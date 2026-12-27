@@ -39,10 +39,11 @@ test("调用态只留一行，并截断过长的角色列表", () => {
 });
 
 test("结果态显示完成数、用量和面板快捷键提示", () => {
-	const text = lines(renderCompactResult({ details: { kind: "pi-subagent", projectAgentsDir: null, results: [result(), result({ callIndex: 1 })] } }, theme, "Ctrl+O"));
+	const text = lines(renderCompactResult({ details: { kind: "pi-subagent", projectAgentsDir: null, results: [result(), result({ callIndex: 1 })] } }, theme, "Ctrl+P"));
 	assert.match(text, /^✓ subagent 2\/2/);
 	assert.match(text, /↑2\.4k ↓600 \$0\.0200/);
-	assert.match(text, /Ctrl\+O panel$/);
+	assert.match(text, /Ctrl\+P panel$/);
+	assert.doesNotMatch(lines(renderCompactResult({ details: { results: [result()] } }, theme)), /panel/);
 });
 
 test("失败结果用叉号，且不把未启动当成成功", () => {

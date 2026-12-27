@@ -1,7 +1,7 @@
 /**
  * 主会话里的 subagent 只留一行：调用一行、结果一行。
  *
- * 完整卡片搬进 Ctrl+O 面板（ui/panel.ts）。这样对话流不会被一次派活撑开十几行，
+ * 完整卡片搬进子代理面板（ui/panel.ts）。这样对话流不会被一次派活撑开十几行，
  * 但"跑了什么、成不成、花了多少"仍然一眼可见。
  */
 
@@ -66,8 +66,8 @@ function summarize(results: readonly SingleResult[]): { done: number; failed: nu
 	return { done: results.length - failed, failed, usage: parts.join(" "), calls };
 }
 
-/** 结果态：`✓ 2/2 · 9 calls · ↑12k ↓1.2k · Alt+P panel`。 */
-export function renderCompactResult(result: unknown, theme: Theme, panelKey = "Ctrl+O"): Text {
+/** 结果态：`✓ 2/2 · 9 calls · ↑12k ↓1.2k · Ctrl+P panel`。 */
+export function renderCompactResult(result: unknown, theme: Theme, panelKey?: string): Text {
 	const details = (result as { details?: Partial<SubagentDetails> } | undefined)?.details;
 	const results = details?.results ?? [];
 	if (results.length === 0) {
@@ -79,7 +79,7 @@ export function renderCompactResult(result: unknown, theme: Theme, panelKey = "C
 	const icon = allDone ? theme.fg("success", "✓") : theme.fg("error", "✗");
 	const counts = `${done}/${results.length}`;
 	const extras = [usage, calls > 0 ? `${calls} calls` : ""].filter(Boolean).join(" · ");
-	const hint = theme.fg("dim", ` · ${panelKey} panel`);
+	const hint = panelKey ? theme.fg("dim", ` · ${panelKey} panel`) : "";
 	return new Text(
 		icon + theme.fg("muted", " subagent ") + theme.fg(allDone ? "success" : "error", counts) +
 			(extras ? theme.fg("muted", ` · ${extras}`) : "") + hint,
