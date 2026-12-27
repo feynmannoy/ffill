@@ -121,7 +121,7 @@ test("组件：↑↓ 换选中、enter 切展开、esc 关闭", () => {
 	panel.dispose();
 });
 
-test("面板打开时 Alt+P 和 Esc 能关闭，Alt+S 不会关闭", () => {
+test("面板可按当前打开键或 Esc 关闭，Alt+S 不会关闭", () => {
 	const runs = new SubagentRuns();
 	runs.begin([{ agent: "explore", prompt: "a" }]);
 	const make = (closeKey?: string) => {
@@ -148,6 +148,13 @@ test("面板打开时 Alt+P 和 Esc 能关闭，Alt+S 不会关闭", () => {
 	kitty.panel.handleInput("\u001b[112;3u");
 	assert.equal(kitty.done.length, 1, "Kitty 协议的 Alt+P 也要能关");
 	kitty.panel.dispose();
+
+	const ctrl = make("ctrl+p");
+	ctrl.panel.handleInput("\u001bp");
+	assert.equal(ctrl.done.length, 0, "改用 Ctrl+P 后 Alt+P 不应关闭面板");
+	ctrl.panel.handleInput("\u0010");
+	assert.equal(ctrl.done.length, 1, "Ctrl+P 应该关掉面板");
+	ctrl.panel.dispose();
 
 	const esc = make("alt+p");
 	esc.panel.handleInput("\u001b");

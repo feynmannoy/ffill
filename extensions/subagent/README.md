@@ -23,7 +23,7 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 
 ## 界面（ffill 适配）
 
-上游把结果画在主会话里的完整卡片，这里改成「主会话只留两行 + 状态栏提示 + Ctrl+O 面板」。模型拿到的工具结果内容**一个字都没变**，改的只是显示。
+上游把结果画在主会话里的完整卡片，这里改成「主会话只留两行 + 状态栏提示 + 快捷键面板」。模型拿到的工具结果内容**一个字都没变**，改的只是显示。
 
 ### 状态栏
 
@@ -41,11 +41,18 @@ fork 自 [`mjakl/pi-subagent`](https://github.com/mjakl/pi-subagent) **v4.0.0**�
 - 也可以用 `/subagent-list` 命令打开（非 TUI 模式下退化为一条 text 通知）。两个命令各管一件事：`/subagent` 是委派开关，`/subagent-list` 看运行记录。
 - 面板只为**本次会话**的记录服务，关掉 pi 就没了；命名会话（`session:`）的子会话仍在磁盘上，可用 `pi -r` 打开。
 
-#### 快捷键为什么是 Alt+P
+#### 改用 Ctrl+P
 
-`ctrl+o` 是 Pi 的保留键：`app.tools.expand` 会直接拦掉扩展注册（启动时报 `conflicts with built-in shortcut`），`app.tree.filter.cycleForward` 也会刷一条警告。所以这里**压根不去试 `ctrl+o`**，直接从 `alt+p` 开始挑第一个没被用户 `keybindings.json` 占用的键：`alt+p → ctrl+alt+s → f9`。不尝试 `alt+s`。
+在 `~/.pi/agent/keybindings.json` 中禁用 Pi 的正、反向模型循环快捷键，再运行 `/reload`：
 
-实际用的键会印在两处：主会话结果行（`Alt+P panel`）和框头（`subagent explore, reviewer · Alt+P`）。它是开关：面板打开时再按一次就关。启动时不再弹任何提示。想换键，改 `~/.pi/agent/keybindings.json` 里对应的绑定即可（例如把 `alt+p` 绑给别的动作，扩展会自动退到 `ctrl+alt+s`）。
+```json
+{
+  "app.model.cycleForward": [],
+  "app.model.cycleBackward": []
+}
+```
+
+若没有把 `ctrl+p` 另绑给其他动作，面板会改用 `Ctrl+P`，不再注册 `Alt+P`。`/model` 和 `Ctrl+L` 仍可手动选模型。未让出 `Ctrl+P` 时，仍按 `alt+p → ctrl+alt+s → f9` 查找未被用户配置占用的键。结果行和框头会显示实际键位。
 
 ### 与 ffill/ui 的关系
 

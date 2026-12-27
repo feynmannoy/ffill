@@ -758,8 +758,7 @@ export default function (pi: ExtensionAPI) {
     outputArtifactDirs.clear();
   });
 
-  // ctrl+o 是 Pi 的保留键（app.tools.expand 直接拦、tree filter 刷警告），不去试探；
-  // 从 alt+p 起挑一个用户没占用的键，实际键会印在结果行上。
+  // 实际键会印在结果行上，也用于关闭面板。
   const panelKey = resolvePanelKey();
   // 告诉 ffill/ui 显示哪个键（同一个进程内的 Symbol，不用互相 import）。
   (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("ffill.subagent.panel.v1")] = formatKey(panelKey.key);

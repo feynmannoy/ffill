@@ -1,9 +1,7 @@
 /**
  * 面板快捷键的解析。
  *
- * 不从 ctrl+o 开始试：`ctrl+o` 是 Pi 的保留键（`app.tools.expand` 会直接拦掉扩展注册，
- * `app.tree.filter.cycleForward` 会刷一条警告）。与其每次启动都去试探一个注定失败的键，
- * 不如从 `alt+p` 开始，挑第一个没被用户 keybindings.json 占用的候选。
+ * 只有用户显式禁用模型循环，才优先尝试 `ctrl+p`；否则从 `alt+p` 开始。
  *
  * 读用户的 keybindings.json 而不是 `getKeybindings()`：后者在扩展加载时还没合并默认定义。
  */
@@ -40,12 +38,16 @@ function keysOf(value: string | string[] | undefined): string[] {
 
 /** `readBindings` 仅供测试注入；运行时读用户的 keybindings.json。 */
 export function resolvePanelKey(readBindings: () => Bindings = readUserBindings): PanelKeyChoice {
-	let used: Set<string>;
+	let bindings: Bindings;
 	try {
-		used = new Set(Object.values(readBindings()).flatMap(keysOf));
+		bindings = readBindings();
 	} catch {
-		used = new Set();
+		bindings = {};
 	}
+	const used = new Set(Object.values(bindings).flatMap(keysOf));
+	const cyclingDisabled = [bindings["app.model.cycleForward"], bindings["app.model.cycleBackward"]]
+		.every((keys) => Array.isArray(keys) && keys.length === 0);
+	if (cyclingDisabled && !used.has("ctrl+p")) return { key: "ctrl+p" };
 	for (const key of PANEL_KEY_CANDIDATES) {
 		if (!used.has(key)) return { key };
 	}

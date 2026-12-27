@@ -11,6 +11,14 @@ test("默认用 alt+p，不注册 alt+s 或 ctrl+o", () => {
 	assert.equal(PANEL_KEY_CANDIDATES.includes("ctrl+o" as never), false);
 });
 
+test("仅在正反向模型循环都禁用且 Ctrl+P 空闲时使用 Ctrl+P", () => {
+	const forwardDisabled = { "app.model.cycleForward": [] };
+	const cyclingDisabled = { ...forwardDisabled, "app.model.cycleBackward": [] };
+	assert.deepEqual(resolvePanelKey(bindings(forwardDisabled)), { key: "alt+p" });
+	assert.deepEqual(resolvePanelKey(bindings(cyclingDisabled)), { key: "ctrl+p" });
+	assert.deepEqual(resolvePanelKey(bindings({ ...cyclingDisabled, "app.editor.external": "CTRL+P" })), { key: "alt+p" });
+});
+
 test("候选键被占用时继续往后找", () => {
 	assert.deepEqual(resolvePanelKey(bindings({ "app.x": "alt+p" })), { key: "ctrl+alt+s" });
 	assert.deepEqual(resolvePanelKey(bindings({ "app.x": ["alt+p", "ctrl+alt+s"] })), { key: "f9" });
