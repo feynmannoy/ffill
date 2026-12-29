@@ -10,7 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import registerSubagent from "../index.ts";
 
-async function startFixture(t, { settings, ...sessionOptions } = {}) {
+async function startFixture(t, { settings, persistent = false, ...sessionOptions } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-model-activation-"));
   const env = { PI_CODING_AGENT_DIR: cwd, PI_OFFLINE: "1", DELEGATION_TEST_LOG: path.join(cwd, "child.jsonl") };
   const previousEnv = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
@@ -50,13 +50,51 @@ async function startFixture(t, { settings, ...sessionOptions } = {}) {
   });
   await resourceLoader.reload();
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(cwd, "auth.json"), modelsPath: path.join(cwd, "models.json") });
-  const { session } = await createAgentSession({ cwd, resourceLoader, settingsManager, modelRuntime, sessionManager: SessionManager.inMemory(cwd), ...sessionOptions });
+  const sessionManager = persistent ? SessionManager.create(cwd, path.join(cwd, "sessions")) : SessionManager.inMemory(cwd);
+  const { session } = await createAgentSession({ cwd, resourceLoader, settingsManager, modelRuntime, sessionManager, ...sessionOptions });
   t.after(() => session.dispose());
   await session.bindExtensions({});
   await modelRuntime.setRuntimeApiKey("test", "fixture");
   await session.setModel(modelRuntime.getModel("test", "fixture"));
   return { cwd, session, requests, replies };
 }
+
+test("role context defaults seed only new child conversations and allow explicit overrides", async (t) => {
+  const { cwd, session, requests, replies } = await startFixture(t, { persistent: true, tools: ["subagent"] });
+  fs.mkdirSync(path.join(cwd, "extensions"));
+  fs.copyFileSync(new URL("./fixtures/delegation-provider.ts", import.meta.url), path.join(cwd, "extensions", "delegation-provider.ts"));
+  const call = (agent, tag, options = {}) => ({
+    agent, prompt: JSON.stringify({ tag }), model: "delegation-test/deterministic", timeout: 10, ...options,
+  });
+  const delegate = async (id, text, calls) => {
+    replies.push({ id, name: "subagent", arguments: { calls } });
+    await session.prompt(text);
+    const result = requests.at(-1).messages.findLast(message => message.role === "toolResult");
+    assert.equal(result?.toolName, "subagent");
+    assert.equal(result?.isError, false, result?.content[0].text);
+  };
+  const firstParent = "Parent requirement: keep the interface stable.";
+  const secondParent = "Parent follow-up: preserve legacy defaults.";
+  await delegate("first", firstParent, [
+    call("planner", "default-parent"),
+    call("planner", "override-empty", { initialContext: "empty" }),
+    call("tester", "fallback-empty"),
+    call("planner", "named-first", { session: "plan", initialContext: "empty" }),
+  ]);
+  await delegate("second", secondParent, [call("planner", "named-resume", { session: "plan" })]);
+
+  const records = fs.readFileSync(path.join(cwd, "child.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const users = tag => records.find(record => record.kind === "request" && record.tag === tag).contextMessages
+    .filter(message => message.role === "user")
+    .map(message => typeof message.content === "string" ? message.content
+      : message.content.filter(block => block.type === "text").map(block => block.text).join(""));
+  const childPrompt = tag => JSON.stringify({ tag });
+  assert.deepEqual(users("default-parent"), [firstParent, childPrompt("default-parent")]);
+  for (const tag of ["override-empty", "fallback-empty", "named-first"]) {
+    assert.deepEqual(users(tag), [childPrompt(tag)]);
+  }
+  assert.deepEqual(users("named-resume"), [childPrompt("named-first"), childPrompt("named-resume")]);
+});
 
 test("Pi can discover the subagent and expose its current catalog without a second user prompt", async (t) => {
   const { cwd, session, requests, replies } = await startFixture(t, { tools: ["+tool_search"] });

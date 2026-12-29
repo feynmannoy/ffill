@@ -42,7 +42,7 @@ export const CALL_FIELDS = {
   model: "Override the model for this call.",
   thinking: "Override the thinking level for this call.",
   cwd: "Working directory for the child process (defaults to the parent's cwd).",
-  initialContext: "Start fresh or copy parent history; existing named sessions ignore this setting.",
+  initialContext: 'Override the role default: "empty" starts fresh, "parent" copies parent history. Omission uses the role default or "empty". Existing named sessions ignore this.',
   session: "Create or continue a named session scoped to the persisted parent session, agent and cwd; omit for ephemeral calls.",
   inactivityTimeout: "Seconds without child RPC stdout before termination, overriding the agent default.",
   timeout: "Absolute wall-clock limit in seconds, regardless of activity.",
@@ -56,7 +56,8 @@ export function formatAgentForPrompt(agent: AgentConfig): string {
   const source = agent.localOwner ? ` (local to ${agent.localOwner.name})` : agent.source === "project" ? " (project)" : "";
   const preference = agent.sessionPreference ? ` (${agent.sessionPreference})` : "";
   const hint = agent.sessionHint ? `\n  Session hint: ${capText(agent.sessionHint.replace(/\s+/g, " ").trim(), HINT_LIMIT)}` : "";
-  return `- **${agent.name}**${source}${preference}: ${routingDescription(agent.description)}${hint}`;
+  const context = agent.defaultInitialContext === "parent" ? ' (initialContext defaults to "parent")' : "";
+  return `- **${agent.name}**${source}${preference}${context}: ${routingDescription(agent.description)}${hint}`;
 }
 
 export function formatAvailableSubagentsPrompt(
@@ -83,6 +84,6 @@ export function formatSubagentToolDescription(): string {
   return [
     "Delegate one or more `calls` to subagents in isolated Pi processes; calls may run in parallel.",
     "Each `prompt` is sent verbatim. Never run concurrent calls on the same resolved `session` (handle + agent + cwd).",
-    'Prefer `initialContext: "empty"` and pass context explicitly; "parent" clones parent history and authority.',
+    'Omit `initialContext` to use the role default. Set it to "empty" to pass only task context explicitly; "parent" clones parent history and authority.',
   ].join(" ");
 }

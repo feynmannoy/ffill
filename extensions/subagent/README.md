@@ -95,8 +95,8 @@ thinking: high
 
 要点：
 
-- **默认不继承父会话**（`initialContext: "empty"`）。要带上下文就显式传 `initialContext: "parent"`；子任务的 prompt 仍要自包含。
-- **命名会话**（`session: "review-auth"`）可以把同一个子代理的对话续下去，但它只在父会话已持久化、且该角色+cwd 组合下有效。
+- **父会话上下文**：调用显式指定的 `initialContext` 优先，其次读取角色 frontmatter 的 `defaultInitialContext: empty | parent`，没配置则用 `empty`。包内只有 `planner` 默认 `parent`，会复制调用时的父会话历史；任务已自包含时可显式传 `initialContext: "empty"`。子任务的 prompt 仍应明确任务和范围。
+- **命名会话**（`session: "review-auth"`）可以把同一个子代理的对话续下去，但它只在父会话已持久化、且该角色+cwd 组合下有效。首次创建时遵循上述上下文配置；续用时只保留子会话自己的历史，不重新复制父会话。
 - 一次最多 8 个 call，并发 4；默认委派深度 3 层，循环委派默认拦截。
 - 包内默认提供 `explore`、`planner`、`code-reviewer`、`researcher` 和 `tester`，不会复制到个人目录。`agents/oracle.md` 仍只是示例。
 - 同名时 **可信项目 > 个人 > 包内**；角色私有的内联子代理仍只对其所属角色可见，并优先于同名普通角色。只有包内、个人和可信项目都没有可用角色时，才保留上游创建个人起步角色的行为。

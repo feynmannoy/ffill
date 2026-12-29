@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { InitialContext } from "./types.ts";
 
 export type AgentScope = "user" | "project" | "both";
 export type SessionPreference = "ephemeral" | "persistent" | "either";
@@ -27,6 +28,7 @@ export interface AgentConfig {
 	model?: string;
 	thinking?: string;
 	inactivityTimeout?: number;
+	defaultInitialContext?: InitialContext;
 	sessionPreference?: SessionPreference;
 	sessionHint?: string;
 	systemPrompt: string;
@@ -139,6 +141,18 @@ Keep the response concise, structured, and optimized for agent handoff.
 
 function isDirectory(p: string): boolean {
 	try { return fs.statSync(p).isDirectory(); } catch { return false; }
+}
+
+function isInitialContext(value: unknown): value is InitialContext {
+	return value === "empty" || value === "parent";
+}
+
+function parseDefaultInitialContext(raw: unknown, filePath: string): InitialContext | undefined {
+	if (raw === undefined || isInitialContext(raw)) return raw;
+	console.warn(
+		`[pi-subagent] Ignoring invalid defaultInitialContext field in "${filePath}". Expected "empty" or "parent".`,
+	);
+	return undefined;
 }
 
 function parseSessionPreference(raw: unknown, filePath: string): SessionPreference | undefined {
@@ -296,6 +310,7 @@ function parseAgentConfig(
 		model: typeof frontmatter.model === "string" ? frontmatter.model : undefined,
 		thinking: typeof frontmatter.thinking === "string" ? frontmatter.thinking : undefined,
 		inactivityTimeout: parsePositiveInteger(frontmatter.inactivityTimeout, "inactivityTimeout", filePath),
+		defaultInitialContext: parseDefaultInitialContext(frontmatter.defaultInitialContext, filePath),
 		sessionPreference: parseSessionPreference(frontmatter.sessionPreference, filePath),
 		sessionHint: parseSessionHint(frontmatter.sessionHint, filePath),
 		systemPrompt: body,
@@ -314,7 +329,7 @@ function validateLocalSettings(name: string, value: unknown): asserts value is R
 	if (!name.trim() || name !== name.trim()) invalid("name must be non-blank with no surrounding whitespace.");
 	if (!isRecord(value)) invalid("settings must be a map.");
 	const settings = value as Record<string, unknown>;
-	const fields = new Set(["description", "systemPrompt", "tools", "noTools", "model", "thinking", "inactivityTimeout", "sessionPreference", "sessionHint"]);
+	const fields = new Set(["description", "systemPrompt", "tools", "noTools", "model", "thinking", "inactivityTimeout", "defaultInitialContext", "sessionPreference", "sessionHint"]);
 	for (const field of Object.keys(settings)) {
 		if (!fields.has(field)) invalid(`unsupported field "${field}" (nested subagents are not supported).`);
 	}
@@ -328,6 +343,7 @@ function validateLocalSettings(name: string, value: unknown): asserts value is R
 	if (settings.tools !== undefined && typeof settings.tools !== "string" &&
 		!(Array.isArray(settings.tools) && settings.tools.every((tool) => typeof tool === "string" && tool.trim()))) invalid("tools must be a comma-separated string or an array of non-blank strings.");
 	if (settings.thinking !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(settings.thinking as string)) invalid("invalid thinking level.");
+	if (settings.defaultInitialContext !== undefined && !isInitialContext(settings.defaultInitialContext)) invalid(`defaultInitialContext must be "empty" or "parent".`);
 	if (settings.sessionPreference !== undefined &&
 		(typeof settings.sessionPreference !== "string" || !["ephemeral", "persistent", "either"].includes(settings.sessionPreference.trim().toLowerCase()))) invalid("invalid sessionPreference.");
 	if (settings.inactivityTimeout !== undefined &&

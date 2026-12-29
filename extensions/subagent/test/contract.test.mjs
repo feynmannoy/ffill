@@ -15,7 +15,7 @@ test("tool description covers delegation choices without duplicating the schema 
   assert.match(text, /`calls`.*isolated Pi processes.*parallel/);
   assert.match(text, /`prompt` is sent verbatim/);
   assert.match(text, /concurrent calls.*same resolved `session`.*handle \+ agent \+ cwd/);
-  assert.match(text, /initialContext: "empty".*pass context explicitly.*"parent".*history and authority/);
+  assert.match(text, /Omit `initialContext` to use the role default.*"empty".*"parent".*history and authority/);
   assert.doesNotMatch(text, /Fields:|Example:|lock directory|--no-session|confirmProjectAgents/);
   for (const fieldDoc of Object.values(CALL_FIELDS)) assert.ok(!text.includes(fieldDoc));
 });
@@ -33,6 +33,14 @@ test("root user catalog contains only routing descriptions, preferences and expl
     "- **hint-only**: Review code changes",
     "  Session hint: Use a named session for follow-up reviews.",
   ].join("\n"));
+});
+
+test("the catalog calls out roles that start with parent history by default", () => {
+  const planner = { ...review, name: "planner", defaultInitialContext: "parent" };
+  const isolated = { ...review, defaultInitialContext: "empty" };
+  const text = formatAvailableSubagentsPrompt([planner, isolated], root);
+  assert.match(text, /^- \*\*planner\*\* \(initialContext defaults to "parent"\): /m);
+  assert.match(text, /^- \*\*review\*\*: /m);
 });
 
 test("the catalog keeps the trigger clause instead of the full role prose", () => {

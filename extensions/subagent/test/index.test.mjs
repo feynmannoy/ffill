@@ -230,7 +230,7 @@ test("subagent schema uses a Google-compatible initialContext enum", () => {
 
   assert.equal(initialContext.type, "string");
   assert.deepEqual(initialContext.enum, ["empty", "parent"]);
-  assert.equal(initialContext.default, "empty");
+  assert.equal(initialContext.default, undefined, "omission must reach the role default");
   assert.equal(initialContext.anyOf, undefined);
   assert.equal(initialContext.oneOf, undefined);
 

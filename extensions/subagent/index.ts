@@ -109,7 +109,6 @@ const CallItem = Type.Object({
   initialContext: Type.Optional(
     StringEnum(["empty", "parent"] as const, {
       description: CALL_FIELDS.initialContext,
-      default: DEFAULT_INITIAL_CONTEXT,
     }),
   ),
   session: Type.Optional(
@@ -176,13 +175,15 @@ interface NormalizedCall {
   timeoutMs?: number;
 }
 
+type CallBeforeAgentSelection = Omit<NormalizedCall, "initialContext"> & { initialContext?: InitialContext };
+
 interface NormalizedCallsResult {
-  calls?: NormalizedCall[];
+  calls?: CallBeforeAgentSelection[];
   error?: string;
 }
 
-function parseInitialContext(raw: unknown): InitialContext | null {
-  if (raw === undefined) return DEFAULT_INITIAL_CONTEXT;
+function parseInitialContext(raw: unknown): InitialContext | null | undefined {
+  if (raw === undefined) return undefined;
   if (typeof raw !== "string") return null;
   const normalized = raw.trim();
   if (normalized === "empty" || normalized === "parent") return normalized;
@@ -424,7 +425,7 @@ export function normalizeCalls(rawCalls: unknown, defaultCwd: string): Normalize
     return { error: `Too many subagent calls (${rawCalls.length}). Max is ${MAX_CALLS}.` };
   }
 
-  const calls: NormalizedCall[] = [];
+  const calls: CallBeforeAgentSelection[] = [];
   for (let index = 0; index < rawCalls.length; index++) {
     const raw = rawCalls[index];
     if (!raw || typeof raw !== "object") {
@@ -462,7 +463,7 @@ export function normalizeCalls(rawCalls: unknown, defaultCwd: string): Normalize
     }
 
     const initialContext = parseInitialContext(call.initialContext);
-    if (!initialContext) {
+    if (initialContext === null) {
       return { error: `calls[${index}].initialContext must be "empty" or "parent".` };
     }
 
@@ -953,8 +954,7 @@ export default function (pi: ExtensionAPI) {
             details: makeDetailsFactory(null)([], true),
           };
         }
-        const calls = normalized.calls;
-        const deniedCalls = calls.filter((call) => denyPolicy.names.has(call.agent));
+        const deniedCalls = normalized.calls.filter((call) => denyPolicy.names.has(call.agent));
         if (deniedCalls.length > 0) {
           const denied = deniedCalls
             .map((call) => `calls[${call.index}].agent=${JSON.stringify(call.agent)}`)
@@ -985,10 +985,14 @@ export default function (pi: ExtensionAPI) {
         const agents = discovery.agents.filter((agent) => !denyPolicy.names.has(agent.name));
         const makeDetails = makeDetailsFactory(discovery.projectAgentsDir);
 
-        for (const call of calls) {
+        const calls: NormalizedCall[] = normalized.calls.map((call) => {
           const selected = agents.find((agent) => agent.name === call.agent);
-          call.agentIdentity = selected ? agentIdentity(selected) : call.agent;
-        }
+          return {
+            ...call,
+            agentIdentity: selected ? agentIdentity(selected) : call.agent,
+            initialContext: call.initialContext ?? selected?.defaultInitialContext ?? DEFAULT_INITIAL_CONTEXT,
+          };
+        });
         const parentSessionId = ctx.sessionManager.getSessionId();
         attachSessionIdentities(calls, parentSessionId);
 

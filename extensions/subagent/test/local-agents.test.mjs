@@ -42,6 +42,7 @@ test("parses inline settings without flattening or inheriting owner defaults", t
     model: worker-model
     thinking: medium
     inactivityTimeout: 42
+    defaultInitialContext: parent
     sessionPreference: persistent
     sessionHint: Keep bounded follow-ups.`);
   const parent = selected(dir);
@@ -55,6 +56,7 @@ test("parses inline settings without flattening or inheriting owner defaults", t
   assert.equal(local.model, "worker-model");
   assert.equal(local.thinking, "medium");
   assert.equal(local.inactivityTimeout, 42);
+  assert.equal(local.defaultInitialContext, "parent");
   assert.equal(local.sessionPreference, "persistent");
   assert.equal(local.sessionHint, "Keep bounded follow-ups.");
   assert.equal(local.ownerContext, undefined);
@@ -94,6 +96,7 @@ const invalidSettings = [
   "description: valid\n    systemPrompt: valid\n    tools: [read, 5]", "description: valid\n    systemPrompt: valid\n    noTools: yes",
   "description: valid\n    systemPrompt: valid\n    model: 5", "description: valid\n    systemPrompt: valid\n    thinking: extreme",
   "description: valid\n    systemPrompt: valid\n    inactivityTimeout: 0", "description: valid\n    systemPrompt: valid\n    sessionPreference: always",
+  "description: valid\n    systemPrompt: valid\n    defaultInitialContext: true",
   "description: valid\n    systemPrompt: valid\n    sessionHint: []", "description: valid\n    systemPrompt: valid\n    unknown: value",
 ];
 
