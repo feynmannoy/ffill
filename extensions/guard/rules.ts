@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 export type Level = "block" | "confirm" | "ok";
 /** segment = 命中的那一段命令，弹窗只显示它（整条命令动辄十行，倒出来没法读）*/
-export type Verdict = { level: Level; reason: string; segment?: string };
+export type Verdict = { level: Level; reason: string; segment?: string; webConfirm?: true };
 
 /** 允许自由递归删除的临时目录 */
 export const TMP_ROOTS = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"];
@@ -103,7 +103,7 @@ function classifySegment(seg: string, cwd: string): Verdict {
 			const forced = tok.some((t) => t === "--force" || t === "-f" || t.startsWith("+"));
 			return forced
 				? { level: "block", reason: "force push 会覆盖远端历史" }
-				: { level: "confirm", reason: "push 会把提交发布到远端" };
+				: { level: "confirm", reason: "push 会把提交发布到远端", webConfirm: true };
 		}
 		if (sub === "reset" && tok.includes("--hard")) return { level: "confirm", reason: "reset --hard 丢弃未提交改动" };
 		if (sub === "clean" && tok.some((t) => /^-[a-zA-Z]*[fdx]/.test(t)))
