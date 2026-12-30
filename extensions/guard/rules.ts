@@ -1,5 +1,5 @@
 /**
- * Guard 的纯规则层：零运行时依赖（只用 node 内置），方便单独测试。
+ * Guard 规则层：只依赖 Node 内置模块；仅现代 Pi 的 edit 路径匹配会检查目录项。
  *
  * 三档判定：
  *   block   = 不可逆且几乎不可能是故意的
@@ -10,13 +10,14 @@
  * 运行不可信任务时，应另外使用隔离环境，限制文件、凭据和网络访问。
  */
 
+import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export type Level = "block" | "confirm" | "ok";
 /** segment = 命中的那一段命令，弹窗只显示它（整条命令动辄十行，倒出来没法读）*/
-export type Verdict = { level: Level; reason: string; segment?: string; webConfirm?: true };
+export type Verdict = { level: Level; reason: string; segment?: string };
 
 /** 允许自由递归删除的临时目录 */
 export const TMP_ROOTS = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"];
@@ -103,7 +104,7 @@ function classifySegment(seg: string, cwd: string): Verdict {
 			const forced = tok.some((t) => t === "--force" || t === "-f" || t.startsWith("+"));
 			return forced
 				? { level: "block", reason: "force push 会覆盖远端历史" }
-				: { level: "confirm", reason: "push 会把提交发布到远端", webConfirm: true };
+				: { level: "confirm", reason: "push 会把提交发布到远端" };
 		}
 		if (sub === "reset" && tok.includes("--hard")) return { level: "confirm", reason: "reset --hard 丢弃未提交改动" };
 		if (sub === "clean" && tok.some((t) => /^-[a-zA-Z]*[fdx]/.test(t)))
@@ -205,10 +206,9 @@ const SECRET_DIRS = new Set([".ssh", ".aws", ".gnupg"]);
 const SENSITIVE_NAMES = new Set([".git", "node_modules", "auth.json", "mcp-auth.json", "id_rsa", "id_ed25519"]);
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
-// Pi 1.8.0 的 resolveToCwd 不是公开 API；这里对齐其内置 write/edit 的词法规则。
-function normalizeWritePath(input: string, toolInput: boolean): string {
-	let p = toolInput ? input.replace(UNICODE_SPACES, " ").replace(/^@/, "") : input;
-	if (process.platform === "win32" && !p.includes("\\")) {
+// Pi 1.11 起保留路径原样；仅旧版会主动改写前导 @ 与 Unicode 空格。
+function normalizeWritePath(p: string): string {
+	if (process.platform === "win32" && !p.startsWith("//") && !p.includes("\\")) {
 		const drive = p.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
 		if (drive) p = `${drive[1].toUpperCase()}:\\${(drive[2] ?? "").replaceAll("/", "\\")}`;
 	}
@@ -219,13 +219,46 @@ function normalizeWritePath(input: string, toolInput: boolean): string {
 	return p.startsWith("file://") ? fileURLToPath(p) : p;
 }
 
+/** Pi 1.11+ 的 edit 优先匹配原名，其次尝试常见的 macOS 文件名拼写。 */
+function editSpellings(input: string): string[] {
+	const variants = (name: string) => {
+		const nfd = name.normalize("NFD");
+		const apostrophe = (value: string) => value.replaceAll("'", "\u2019");
+		return [name, name.replace(/ (AM|PM)\./gi, "\u202f$1."), nfd, apostrophe(name), apostrophe(nfd)];
+	};
+	const forms = (name: string) => [...variants(name), ...variants(name.replace(UNICODE_SPACES, " "))];
+	if (!input.startsWith("file://")) return forms(input);
+	const url = new URL(input);
+	const names = url.pathname.split("/").map(name => forms(decodeURIComponent(name)));
+	return [input, ...names[0].slice(1).flatMap((_, i) => {
+		const column = i + 1;
+		if (names.every(name => name[0] === name[column])) return [];
+		url.pathname = names.map(name => encodeURIComponent(name[column]).replace(/%3A/gi, ":")).join("/");
+		return [url.href];
+	})];
+}
+
 /** 按路径组件匹配，避免模板豁免覆盖父目录规则；不解析符号链接。 */
-export function classifyWrite(target: string, cwd: string): Verdict {
+export function classifyWrite(target: string, cwd: string, { legacy = false, edit = false } = {}): Verdict {
 	let p: string;
 	try {
-		const normalized = normalizeWritePath(target, true);
-		if (!normalized || normalized.includes("\0")) throw new Error("Invalid path");
-		p = isAbsolute(normalized) ? resolve(normalized) : resolve(normalizeWritePath(cwd, false), normalized);
+		const resolveSpelling = (input: string) => {
+			const path = normalizeWritePath(input);
+			if (!path || path.includes("\0")) throw new Error("Invalid path");
+			return isAbsolute(path) ? resolve(path) : resolve(normalizeWritePath(cwd), path);
+		};
+		p = resolveSpelling(legacy ? target.replace(UNICODE_SPACES, " ").replace(/^@/, "") : target);
+		if (edit && !legacy) {
+			const candidates = new Set(editSpellings(target).map(resolveSpelling));
+			if (candidates.size > 1) {
+				for (const candidate of candidates) {
+					try { lstatSync(candidate); }
+					catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; }
+					p = candidate;
+					break;
+				}
+			}
+		}
 	} catch {
 		return { level: "block", reason: "无法解析写入路径" };
 	}

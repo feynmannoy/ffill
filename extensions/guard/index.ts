@@ -14,18 +14,36 @@
 
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isToolCallEventType } from "@earendil-works/pi-coding-agent";
+import { isToolCallEventType, VERSION } from "@earendil-works/pi-coding-agent";
 import { classifyBash, classifyWrite, previewCommand, type Verdict } from "./rules.ts";
 
 type Block = { block: true; reason: string };
 
 const channel = "pis:choice";
 const approvalTimeout = 5 * 60_000;
+const [piMajor, piMinor] = VERSION.split(".").map(Number);
+const legacyPaths = piMajor < 1 || (piMajor === 1 && piMinor < 11);
 const options = Object.freeze([
 	Object.freeze({ id: "deny", label: "拒绝" }),
 	Object.freeze({ id: "allow", label: "允许" }),
 ]);
 type WebApproval = { toolCallId: string; detail: string; events: ExtensionAPI["events"] };
+
+/** Keep approval text valid for pis:choice without silently hiding control characters. */
+function choiceText(text: string, maxBytes: number): string {
+	const safe = text.toWellFormed().replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
+		char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+	if (Buffer.byteLength(safe) <= maxBytes) return safe;
+	const suffix = "\n…（审批预览已截断）";
+	const budget = maxBytes - Buffer.byteLength(suffix);
+	let bytes = 0, end = 0;
+	for (const char of safe) {
+		bytes += Buffer.byteLength(char);
+		if (bytes > budget) break;
+		end += char.length;
+	}
+	return safe.slice(0, end) + suffix;
+}
 
 function confirm(ctx: ExtensionContext, title: string, label: string, web?: WebApproval): Promise<boolean> {
 	if (!web) return ctx.ui.confirm(title, label);
@@ -54,7 +72,8 @@ function confirm(ctx: ExtensionContext, title: string, label: string, web?: WebA
 			}
 		});
 		signal?.addEventListener("abort", cancel, { once: true });
-		const choice = { id, title, detail: web.detail, toolCallId: web.toolCallId, options };
+		const choice = { id, title: choiceText(title, 512), detail: choiceText(web.detail, 8192),
+			toolCallId: web.toolCallId.trim() && choiceText(web.toolCallId, 160) === web.toolCallId ? web.toolCallId : undefined, options };
 		// Only a compatible bridge arms the timeout; terminal-only use stays unchanged.
 		const activate = () => {
 			if (waiting && !timer) {
@@ -89,25 +108,29 @@ async function gate(ctx: ExtensionContext, verdict: Verdict, label: string, web?
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		const cwd = ctx.cwd ?? process.cwd();
+		const check = (verdict: Verdict, label: string, detail: string) => {
+			const web = verdict.level === "confirm" && process.env.PIS_WEB_SOCKET && pi.events
+				? { toolCallId: event.toolCallId, detail, events: pi.events } : undefined;
+			return gate(ctx, verdict, label, web);
+		};
 
 		if (isToolCallEventType("bash", event)) {
 			const command = event.input.command;
 			const verdict = classifyBash(command, cwd);
-			const web = process.env.PIS_WEB_SOCKET && pi.events && verdict.webConfirm && verdict.segment === command.trim()
-				? { toolCallId: event.toolCallId, detail: `工作目录：${cwd}\n\n${command}`, events: pi.events } : undefined;
-			return gate(ctx, verdict, previewCommand(command, verdict), web);
+			return check(verdict, previewCommand(command, verdict), `工作目录：${cwd}\n\n${command}`);
 		}
 
 		if (isToolCallEventType("write", event) || isToolCallEventType("edit", event)) {
 			const target = String(event.input.path ?? "");
 			if (!target) return undefined;
-			return gate(ctx, classifyWrite(target, cwd), target);
+			const verdict = classifyWrite(target, cwd, { legacy: legacyPaths, edit: event.toolName === "edit" });
+			return check(verdict, target, `工具：${event.toolName}\n工作目录：${cwd}\n目标：${target}`);
 		}
 
 		if (event.toolName.startsWith("mcp__")) {
 			const hints = pi.getAllTools().find((t) => t.name === event.toolName)?.annotations;
 			if (hints?.destructiveHint === true) {
-				return gate(ctx, { level: "confirm", reason: `${event.toolName} 声明为破坏性操作` }, event.toolName);
+				return check({ level: "confirm", reason: `${event.toolName} 声明为破坏性操作` }, event.toolName, `工具：${event.toolName}`);
 			}
 		}
 

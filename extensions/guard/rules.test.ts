@@ -114,7 +114,8 @@ eq(write(resolve(homedir(), ".ssh", "id_rsa")), "block", "写 ssh 私钥目录")
 eq(write(resolve(homedir(), ".aws", "credentials")), "block", "写 aws 凭据");
 eq(write("src/app/page.tsx"), "ok", "写项目源码");
 eq(write("~/.config/gh"), "block", "展开家目录并匹配凭据目录本身");
-eq(write("@.env"), "confirm", "去掉 Pi 的 @ 路径前缀");
+eq(write("@.env"), "ok", "新版 Pi 保留字面 @ 前缀");
+eq(classifyWrite("@.env", CWD, { legacy: true }).level, "confirm", "旧版 Pi 去掉 @ 路径前缀");
 eq(write("file://" + CWD + "/%2Eenv"), "confirm", "解码本地文件 URL");
 eq(write(pathToFileURL(resolve(CWD, "notes draft.txt")).href), "ok", "允许正常本地文件 URL");
 eq(write("file://["), "block", "无效文件 URL 不放行");
